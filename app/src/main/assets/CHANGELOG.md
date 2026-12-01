@@ -3,6 +3,10 @@
 Newest first. Each "## version — date" section is shown in Kite's "What's new" after updating, and is
 used as the GitHub release notes by scripts/release.ps1.
 
+## 1.1.1 — 2026-12-01
+- "What's new" lists each change as a bullet point, so it's easier to scan.
+- First update delivered through Kite's own updater.
+
 ## 1.1.0 — 2026-12-01
 - Updates itself: Kite checks GitHub Releases twice a day, shows "Update to x.y" on At a Glance, and installs a new version with one confirmation. "What's new" appears after every update.
 - Folders anywhere: make folders in the dock, and resize home folders into panels whose apps open with one tap. Folder name tabs take their colour from the icons.

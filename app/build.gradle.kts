@@ -13,8 +13,8 @@ android {
         minSdk = 26
         // Track the newest platform so the launcher opts into current behaviour (edge-to-edge, predictive back, ...).
         targetSdk = 37
-        versionCode = 2
-        versionName = "1.1.0"
+        versionCode = 3
+        versionName = "1.1.1"
     }
 
     buildTypes {

@@ -106,7 +106,7 @@ fun WhatsNewSheet(entries: List<Updater.ChangelogEntry>, onDismiss: () -> Unit, 
                     color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.padding(top = 12.dp, bottom = 4.dp),
                 )
-                entry.items.forEach { NoteLine(it) }
+                entry.items.forEach { NoteLine("- $it") }
             }
         }
         Row(Modifier.fillMaxWidth().padding(top = 18.dp), horizontalArrangement = Arrangement.End) {
