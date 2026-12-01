@@ -1,0 +1,24 @@
+# Kite changelog
+
+Newest first. Each "## version — date" section is shown in Kite's "What's new" after updating, and is
+used as the GitHub release notes by scripts/release.ps1.
+
+## 1.1.0 — 2026-12-01
+- Updates itself: Kite checks GitHub Releases twice a day, shows "Update to x.y" on At a Glance, and installs a new version with one confirmation. "What's new" appears after every update.
+- Folders anywhere: make folders in the dock, and resize home folders into panels whose apps open with one tap. Folder name tabs take their colour from the icons.
+- Goo everywhere: liquid page dots, a drop that follows you across the dock, a liquid drawer edge, and a home menu that pours out of your fingertip.
+- Fluid AI everywhere: one-line digests of an app's notifications, Tidy up with AI (with Undo), and a Today briefing that knows who's waiting for you.
+- Physical motion: icons make room and swap while you drag, dragged icons have weight and fly into place, pages stretch elastically, and the home screen unfurls when you come back from an app.
+- Moving wallpaper: Kite draws your wallpaper so it glides across pages and blurs with the drawer — even on Samsung.
+- A living Today card (sky that follows the time of day and weather, hourly forecast) and animated weather on At a Glance.
+- App drawer search is a floating 3D pill that hides while you scroll.
+- The camera button in search takes a photo and shows Google Lens results.
+- Smoother: janky frames down from about 7% to under 1%.
+- Fixes: notification dots are no longer cut off, no grey square when pressing icons, and swiping down while resizing no longer opens search.
+
+## 1.0.0 — 2026-12-01
+- First release of Kite, a modern rebuild of the Evie launcher for Android 8 – 17 with Material You.
+- Home pages, widgets, a Pixel-style search bar, smart dock suggestions and a context-aware At a Glance (events, weather, traffic, Now Playing).
+- Folders on home, groups in the app drawer, notification dots and 120 Hz.
+- Fluid design: liquid glass, gooey menus and a search that drips from the camera.
+- Fluid AI with on-device Gemini Nano: Today briefing, folder names, plain-language actions and Ask Kite in search.

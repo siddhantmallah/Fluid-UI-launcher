@@ -1,0 +1,15 @@
+.gradle/
+build/
+local.properties
+.idea/
+*.iml
+.kotlin/
+captures/
+
+# Binaries and signing material never go in the repo
+Evie.apk
+*.apk
+*.aab
+*.jks
+*.keystore
+keystore.properties

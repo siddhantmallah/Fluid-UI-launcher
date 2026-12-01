@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The photo taken for Google Lens is shared from Kite's cache (deleted before each new one). -->
+<paths>
+    <cache-path name="lens" path="lens/" />
+</paths>

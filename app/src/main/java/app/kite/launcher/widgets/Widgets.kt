@@ -1,0 +1,214 @@
+package app.kite.launcher.widgets
+
+import android.appwidget.AppWidgetHost
+import android.appwidget.AppWidgetHostView
+import android.appwidget.AppWidgetManager
+import android.appwidget.AppWidgetProviderInfo
+import android.content.Context
+import android.content.pm.LauncherApps
+import android.os.Build
+import android.os.Bundle
+import android.util.SizeF
+import android.view.HapticFeedbackConstants
+import android.view.MotionEvent
+import android.view.ViewConfiguration
+import android.view.ViewGroup
+import kotlin.math.ceil
+import kotlin.math.hypot
+
+/**
+ * Widget view that lets the launcher take over on long-press (to move / resize it),
+ * while normal taps and scrolls still reach the widget.
+ */
+class KiteWidgetHostView(context: Context) : AppWidgetHostView(context) {
+    interface Listener {
+        fun onLongPress()
+        fun onLongRelease()
+        fun onDragStart(rawX: Float, rawY: Float)
+        fun onDrag(rawX: Float, rawY: Float)
+        fun onDragEnd()
+    }
+
+    var listener: Listener? = null
+
+    private val slop = ViewConfiguration.get(context).scaledTouchSlop
+    private var downX = 0f
+    private var downY = 0f
+    private var lastDownTime = -1L
+    private var longPressed = false
+    private var dragging = false
+
+    private val longPress = Runnable {
+        longPressed = true
+        performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+        parent?.requestDisallowInterceptTouchEvent(true)
+        listener?.onLongPress()
+    }
+
+    override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
+        // Once long-pressed, keep every remaining event (including the final UP) away from the widget,
+        // so letting go doesn't also "click" whatever button was under the finger.
+        val wasLongPressed = longPressed
+        handle(ev)
+        return wasLongPressed || longPressed
+    }
+
+    override fun onTouchEvent(ev: MotionEvent): Boolean {
+        if (ev.actionMasked != MotionEvent.ACTION_DOWN || ev.downTime != lastDownTime) handle(ev)
+        if (!longPressed) super.onTouchEvent(ev)
+        return true
+    }
+
+    private fun handle(ev: MotionEvent) {
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                lastDownTime = ev.downTime
+                longPressed = false
+                dragging = false
+                downX = ev.rawX
+                downY = ev.rawY
+                removeCallbacks(longPress)
+                postDelayed(longPress, ViewConfiguration.getLongPressTimeout().toLong())
+            }
+            MotionEvent.ACTION_MOVE -> {
+                val moved = hypot(ev.rawX - downX, ev.rawY - downY) > slop
+                if (!longPressed) {
+                    if (moved) removeCallbacks(longPress)
+                } else {
+                    if (!dragging && moved) {
+                        dragging = true
+                        listener?.onDragStart(ev.rawX, ev.rawY)
+                    }
+                    if (dragging) listener?.onDrag(ev.rawX, ev.rawY)
+                }
+            }
+            MotionEvent.ACTION_UP -> {
+                removeCallbacks(longPress)
+                if (longPressed) {
+                    if (dragging) listener?.onDragEnd() else listener?.onLongRelease()
+                }
+                longPressed = false
+                dragging = false
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                removeCallbacks(longPress)
+                if (dragging) listener?.onDragEnd()
+                longPressed = false
+                dragging = false
+            }
+        }
+    }
+}
+
+class KiteWidgetHost(context: Context, hostId: Int) : AppWidgetHost(context, hostId) {
+    override fun onCreateView(context: Context, appWidgetId: Int, appWidget: AppWidgetProviderInfo?): AppWidgetHostView =
+        KiteWidgetHostView(context)
+}
+
+data class ResizeSpec(val minW: Int, val minH: Int, val maxW: Int, val maxH: Int) {
+    val horizontal: Boolean get() = maxW > minW
+    val vertical: Boolean get() = maxH > minH
+}
+
+/** Owns the AppWidgetHost: creating, sizing and removing widgets. */
+class Widgets(private val context: Context) {
+    val manager: AppWidgetManager = AppWidgetManager.getInstance(context)
+    val host = KiteWidgetHost(context.applicationContext, HOST_ID)
+    private val views = HashMap<Int, KiteWidgetHostView>()
+
+    fun startListening() {
+        runCatching { host.startListening() }
+    }
+
+    fun stopListening() {
+        runCatching { host.stopListening() }
+    }
+
+    fun info(id: Int): AppWidgetProviderInfo? = runCatching { manager.getAppWidgetInfo(id) }.getOrNull()
+
+    fun allocate(): Int = host.allocateAppWidgetId()
+
+    /** Reuses one view per widget so it keeps its state when the home screen recomposes. */
+    fun view(context: Context, id: Int): KiteWidgetHostView? {
+        views[id]?.let { existing ->
+            (existing.parent as? ViewGroup)?.removeView(existing)
+            return existing
+        }
+        val info = info(id) ?: return null
+        val view = host.createView(context, id, info) as? KiteWidgetHostView ?: return null
+        views[id] = view
+        return view
+    }
+
+    fun releaseViews() = views.clear()
+
+    fun delete(id: Int) {
+        views.remove(id)
+        runCatching { host.deleteAppWidgetId(id) }
+    }
+
+    /** Frees widget ids no longer on the home screen (e.g. after a crash mid-setup). */
+    fun cleanup(valid: Set<Int>) {
+        runCatching { host.appWidgetIds.filter { it !in valid }.forEach(::delete) }
+    }
+
+    fun providers(): List<AppWidgetProviderInfo> {
+        val profiles = context.getSystemService(LauncherApps::class.java).profiles
+        return profiles.flatMap { user -> runCatching { manager.getInstalledProvidersForProfile(user) }.getOrDefault(emptyList()) }
+            .filter { it.widgetCategory and AppWidgetProviderInfo.WIDGET_CATEGORY_HOME_SCREEN != 0 }
+    }
+
+    fun updateSize(id: Int, widthDp: Float, heightDp: Float) {
+        val options = Bundle().apply {
+            putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, widthDp.toInt())
+            putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, heightDp.toInt())
+            putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH, widthDp.toInt())
+            putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, heightDp.toInt())
+            if (Build.VERSION.SDK_INT >= 31) {
+                putParcelableArrayList(AppWidgetManager.OPTION_APPWIDGET_SIZES, arrayListOf(SizeF(widthDp, heightDp)))
+            }
+        }
+        runCatching { manager.updateAppWidgetOptions(id, options) }
+    }
+
+    /** Default size in cells, the same way the system launcher works it out. */
+    fun span(info: AppWidgetProviderInfo, cellWidthPx: Float, cellHeightPx: Float, cols: Int, rows: Int): Pair<Int, Int> {
+        if (Build.VERSION.SDK_INT >= 31 && info.targetCellWidth > 0 && info.targetCellHeight > 0) {
+            return info.targetCellWidth.coerceIn(1, cols) to info.targetCellHeight.coerceIn(1, rows)
+        }
+        val w = ceil(info.minWidth / cellWidthPx.coerceAtLeast(1f)).toInt().coerceIn(1, cols)
+        val h = ceil(info.minHeight / cellHeightPx.coerceAtLeast(1f)).toInt().coerceIn(1, rows)
+        return w to h
+    }
+
+    fun resizeSpec(info: AppWidgetProviderInfo?, currentW: Int, currentH: Int, cellWidthPx: Float, cellHeightPx: Float, cols: Int, rows: Int): ResizeSpec {
+        if (info == null) return ResizeSpec(currentW, currentH, currentW, currentH)
+        val mode = info.resizeMode
+        val minWpx = if (info.minResizeWidth > 0) info.minResizeWidth else info.minWidth
+        val minHpx = if (info.minResizeHeight > 0) info.minResizeHeight else info.minHeight
+        var minW = ceil(minWpx / cellWidthPx.coerceAtLeast(1f)).toInt().coerceIn(1, cols)
+        var minH = ceil(minHpx / cellHeightPx.coerceAtLeast(1f)).toInt().coerceIn(1, rows)
+        var maxW = cols
+        var maxH = rows
+        if (Build.VERSION.SDK_INT >= 31) {
+            if (info.maxResizeWidth > 0) maxW = ceil(info.maxResizeWidth / cellWidthPx).toInt().coerceIn(minW, cols)
+            if (info.maxResizeHeight > 0) maxH = ceil(info.maxResizeHeight / cellHeightPx).toInt().coerceIn(minH, rows)
+        }
+        if (mode and AppWidgetProviderInfo.RESIZE_HORIZONTAL == 0) { minW = currentW; maxW = currentW }
+        if (mode and AppWidgetProviderInfo.RESIZE_VERTICAL == 0) { minH = currentH; maxH = currentH }
+        return ResizeSpec(minW.coerceAtMost(currentW), minH.coerceAtMost(currentH), maxW.coerceAtLeast(currentW), maxH.coerceAtLeast(currentH))
+    }
+
+    fun needsConfiguration(info: AppWidgetProviderInfo): Boolean {
+        if (info.configure == null) return false
+        if (Build.VERSION.SDK_INT >= 31 &&
+            info.widgetFeatures and AppWidgetProviderInfo.WIDGET_FEATURE_CONFIGURATION_OPTIONAL != 0 &&
+            info.widgetFeatures and AppWidgetProviderInfo.WIDGET_FEATURE_RECONFIGURABLE != 0
+        ) return false
+        return true
+    }
+
+    companion object {
+        const val HOST_ID = 0x4B17
+    }
+}

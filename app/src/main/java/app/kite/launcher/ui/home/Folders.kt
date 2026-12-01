@@ -1,0 +1,747 @@
+package app.kite.launcher.ui.home
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.runtime.key
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.ui.layout.boundsInRoot
+import android.content.pm.ShortcutInfo
+import android.os.Build
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.indication
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.ripple
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.onLongClick
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.util.lerp
+import app.kite.launcher.AppItem
+import app.kite.launcher.data.HomeItem
+import app.kite.launcher.data.Settings
+import app.kite.launcher.kite
+import app.kite.launcher.search.Matcher
+import app.kite.launcher.ui.components.AppIcon
+import app.kite.launcher.ui.components.AppTile
+import app.kite.launcher.ui.components.CoordsHolder
+import app.kite.launcher.ui.components.ItemGestureCallbacks
+import app.kite.launcher.ui.components.LocalBadges
+import app.kite.launcher.ui.components.NotificationBadge
+import app.kite.launcher.ui.components.ShortcutIcon
+import app.kite.launcher.ui.components.itemGestures
+import app.kite.launcher.ui.fluid.LocalFluid
+import app.kite.launcher.ui.fluid.LongPressAnchor
+import app.kite.launcher.ui.fluid.gooEffect
+import app.kite.launcher.ui.fluid.gooSupported
+import app.kite.launcher.ui.fluid.liquidGlass
+import kotlinx.coroutines.launch
+import kotlin.math.ceil
+import kotlin.math.max
+import kotlin.math.roundToInt
+
+/** Icon + label tile with launcher gestures — shared by folders and pinned shortcuts. */
+@Composable
+private fun HomeTile(
+    label: String,
+    iconSize: Dp,
+    showLabel: Boolean,
+    labelShadow: Shadow?,
+    description: String,
+    onClick: (Rect?) -> Unit,
+    onLongRelease: () -> Unit,
+    onDragStart: (root: Offset, iconSize: Size) -> Unit,
+    onDrag: (Offset) -> Unit,
+    onDragEnd: () -> Unit,
+    icon: @Composable (Modifier) -> Unit,
+) {
+    val coords = remember { CoordsHolder() }
+    val interaction = remember { MutableInteractionSource() }
+    val iconPx = with(LocalDensity.current) { iconSize.toPx() }
+    val callbacks = ItemGestureCallbacks(
+        onTap = { onClick(coords.boundsInRoot()) },
+        onLongRelease = {
+            LongPressAnchor.last = coords.boundsInRoot()
+            onLongRelease()
+        },
+        onDragStart = { root, _ -> onDragStart(root, Size(iconPx, iconPx)) },
+        onDrag = onDrag,
+        onDragEnd = onDragEnd,
+    )
+    Column(
+        Modifier
+            // No clip, so notification dots can sit just outside the icon; Fluid design gives feedback with
+            // the squish instead of a grey square.
+            .then(if (LocalFluid.current) Modifier else Modifier.clip(RoundedCornerShape(18.dp)).indication(interaction, ripple()))
+            .itemGestures(callbacks, interaction)
+            .semantics(mergeDescendants = true) {
+                contentDescription = description
+                onClick(label = "Open") { onClick(null); true }
+                onLongClick(label = "Options") { onLongRelease(); true }
+            }
+            .padding(vertical = 8.dp, horizontal = 2.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        icon(Modifier.onGloballyPositioned { coords.value = it })
+        if (showLabel) {
+            Text(
+                label,
+                style = MaterialTheme.typography.labelMedium.copy(shadow = labelShadow),
+                color = LocalContentColor.current,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(top = 6.dp, start = 2.dp, end = 2.dp),
+            )
+        }
+    }
+}
+
+/**
+ * Pixel-style folder icon: a soft squircle (liquid glass in Fluid design) with up to four app icons
+ * arranged for how many there are — one big, two on a diagonal, three in a triangle, four in a grid.
+ */
+@Composable
+fun FolderIcon(apps: List<AppItem>, size: Dp, themed: Boolean, modifier: Modifier = Modifier) {
+    val badges = LocalBadges.current
+    val count = apps.sumOf { badges(it.entry) }
+    val fluid = LocalFluid.current
+    val cs = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(size * 0.34f)
+    Box(modifier.size(size)) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .then(
+                    if (fluid) Modifier.liquidGlass(shape, tint = Color.White, fill = 0.34f, rim = 0.7f)
+                    else Modifier.clip(shape).background(cs.secondaryContainer.copy(alpha = 0.92f)),
+                ),
+        ) {
+            val shown = apps.take(4)
+            // (x, y, scale) as fractions of the folder size.
+            val slots: List<Triple<Float, Float, Float>> = when (shown.size) {
+                0 -> emptyList()
+                1 -> listOf(Triple(0.19f, 0.19f, 0.62f))
+                2 -> listOf(Triple(0.1f, 0.1f, 0.46f), Triple(0.44f, 0.44f, 0.46f))
+                3 -> listOf(Triple(0.08f, 0.1f, 0.42f), Triple(0.5f, 0.1f, 0.42f), Triple(0.29f, 0.5f, 0.42f))
+                else -> listOf(Triple(0.09f, 0.09f, 0.4f), Triple(0.51f, 0.09f, 0.4f), Triple(0.09f, 0.51f, 0.4f), Triple(0.51f, 0.51f, 0.4f))
+            }
+            shown.zip(slots).forEach { (app, slot) ->
+                AppIcon(app.entry, size * slot.third, themed, Modifier.offset(size * slot.first, size * slot.second))
+            }
+        }
+        NotificationBadge(count, size, Modifier.align(Alignment.TopEnd).offset(x = 3.dp, y = (-3).dp))
+    }
+}
+
+@Composable
+fun FolderTile(
+    item: HomeItem,
+    apps: List<AppItem>,
+    settings: Settings,
+    labelShadow: Shadow?,
+    actions: HomeActions,
+) {
+    if (item.w > 1 || item.h > 1) {
+        ExpandedFolder(item, apps, settings, actions)
+        return
+    }
+    val iconSize = settings.iconSize.dp.dp
+    // A springy "gulp" whenever an app lands in (or leaves) the folder.
+    val bounce = remember { Animatable(1f) }
+    LaunchedEffect(apps.size) {
+        bounce.snapTo(0.78f)
+        bounce.animateTo(1f, spring(dampingRatio = 0.38f, stiffness = 420f))
+    }
+    HomeTile(
+        label = item.folderName,
+        iconSize = iconSize,
+        showLabel = settings.homeLabels,
+        labelShadow = labelShadow,
+        description = "Folder ${item.folderName}, ${apps.size} apps",
+        onClick = { bounds -> actions.openFolder(item, bounds) },
+        onLongRelease = { actions.startResize(item) },
+        onDragStart = { root, size -> actions.beginDrag(DragPayload.FromWorkspace(item, null), root, Offset(size.width / 2, size.height / 2), size) },
+        onDrag = actions::dragTo,
+        onDragEnd = actions::endDrag,
+    ) { mod ->
+        FolderIcon(apps, iconSize, settings.themedIcons, mod.graphicsLayer { scaleX = bounce.value; scaleY = bounce.value })
+    }
+}
+
+/** A deep shortcut pinned to the home screen (e.g. "New message", or a website added from Chrome). */
+@Composable
+fun ShortcutTile(item: HomeItem, settings: Settings, labelShadow: Shadow?, actions: HomeActions) {
+    val repo = LocalContext.current.kite.apps
+    val iconSize = settings.iconSize.dp.dp
+    val shortcut by produceState<ShortcutInfo?>(null, item.ref) { value = repo.shortcutFor(item) }
+    val label = shortcut?.shortLabel?.toString()?.takeIf { it.isNotBlank() } ?: item.shortcutLabel
+    HomeTile(
+        label = label,
+        iconSize = iconSize,
+        showLabel = settings.homeLabels,
+        labelShadow = labelShadow,
+        description = label,
+        onClick = { bounds -> actions.launchShortcut(item, bounds) },
+        onLongRelease = { actions.startResize(item) },
+        onDragStart = { root, size -> actions.beginDrag(DragPayload.FromWorkspace(item, null), root, Offset(size.width / 2, size.height / 2), size) },
+        onDrag = actions::dragTo,
+        onDragEnd = actions::endDrag,
+    ) { mod ->
+        val sc = shortcut
+        if (sc != null) {
+            ShortcutIcon(sc, iconSize, mod)
+        } else {
+            Box(mod.size(iconSize).clip(RoundedCornerShape(iconSize * 0.3f)).background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)))
+        }
+    }
+}
+
+/**
+ * An open folder (or app-drawer group). In Fluid design it grows out of the folder icon as a drop of liquid
+ * glass; elsewhere it scales in from the centre. Tap the title to rename, "Add apps" to fill it.
+ */
+@Composable
+fun FolderPopup(
+    title: String,
+    key: Any,
+    apps: List<AppItem>,
+    settings: Settings,
+    onLaunch: (AppItem, Rect?) -> Unit,
+    onAppLongPress: (AppItem) -> Unit,
+    onRename: ((String) -> Unit)?,
+    onDismiss: () -> Unit,
+    origin: Rect? = null,
+    subtitle: String? = null,
+    onAddApps: (() -> Unit)? = null,
+    footer: (@Composable () -> Unit)? = null,
+) {
+    var name by remember(key) { mutableStateOf(title) }
+    val fluid = LocalFluid.current
+    val liquid = fluid && gooSupported && origin != null
+    val progress = remember(key) { Animatable(0f) }
+    val scope = rememberCoroutineScope()
+    var closing by remember(key) { mutableStateOf(false) }
+    LaunchedEffect(key) { progress.animateTo(1f, spring(dampingRatio = 0.7f, stiffness = 240f)) }
+    val focus = LocalFocusManager.current
+    fun close() {
+        if (closing) return
+        closing = true
+        focus.clearFocus()
+        if (onRename != null && name.trim() != title && name.isNotBlank()) onRename(name)
+        scope.launch {
+            progress.animateTo(0f, tween(190))
+            onDismiss()
+        }
+    }
+    BackHandler { close() }
+
+    val noRipple = remember { MutableInteractionSource() }
+    val cs = MaterialTheme.colorScheme
+    val density = LocalDensity.current
+    val iconSize = settings.iconSize.dp.dp
+    val columns = 4
+
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val screenW = with(density) { maxWidth.toPx() }
+        val screenH = with(density) { maxHeight.toPx() }
+        val width = minOf(maxWidth - 32.dp, 380.dp)
+        val rowsCount = max(1, ceil(apps.size / columns.toFloat()).toInt())
+        val gridH = (iconSize + 44.dp) * rowsCount
+        val extra = (if (subtitle != null) 22.dp else 0.dp) + (if (onAddApps != null) 56.dp else 0.dp) + (if (footer != null) 48.dp else 0.dp)
+        val height = minOf(76.dp + gridH + extra + 20.dp, maxHeight * 0.78f)
+        val wPx = with(density) { width.toPx() }
+        val hPx = with(density) { height.toPx() }
+        val left = (screenW - wPx) / 2
+        val top = if (origin != null) (origin.center.y - hPx / 2).coerceIn(with(density) { 56.dp.toPx() }, screenH - hPx - with(density) { 24.dp.toPx() })
+        else (screenH - hPx) / 2
+        val final = Rect(left, top, left + wPx, top + hPx)
+
+        // Dim + tap outside to close.
+        Box(
+            Modifier
+                .fillMaxSize()
+                .graphicsLayer { alpha = progress.value.coerceIn(0f, 1f) }
+                .background(Color.Black.copy(alpha = 0.38f))
+                .clickable(noRipple, null) { close() },
+        )
+
+        val glass = cs.surfaceContainer
+        if (liquid && Build.VERSION.SDK_INT >= 31) {
+            // The folder icon swells and pours out into the panel, joined by a gooey neck.
+            val from = origin!!
+            val blur = with(density) { 14.dp.toPx() }
+            val corner = with(density) { 34.dp.toPx() }
+            Canvas(Modifier.fillMaxSize().graphicsLayer { renderEffect = gooEffect(blur) }) {
+                val p = progress.value
+                val r = max(from.width, from.height) * 0.55f
+                drawCircle(glass, radius = r * (1f - 0.4f * p.coerceIn(0f, 1f)), center = from.center)
+                val rect = Rect(
+                    lerp(from.left, final.left, p),
+                    lerp(from.top, final.top, p),
+                    lerp(from.right, final.right, p),
+                    lerp(from.bottom, final.bottom, p),
+                )
+                drawRoundRect(glass, rect.topLeft, Size(rect.width.coerceAtLeast(1f), rect.height.coerceAtLeast(1f)), CornerRadius(lerp(r, corner, p.coerceIn(0f, 1f))))
+            }
+        }
+
+        Box(
+            Modifier
+                .offset { IntOffset(final.left.roundToInt(), final.top.roundToInt()) }
+                .width(width)
+                .height(height)
+                .graphicsLayer {
+                    if (!liquid) {
+                        val p = progress.value
+                        scaleX = 0.84f + 0.16f * p
+                        scaleY = 0.84f + 0.16f * p
+                        alpha = p.coerceIn(0f, 1f)
+                    } else {
+                        alpha = ((progress.value - 0.45f) / 0.45f).coerceIn(0f, 1f)
+                    }
+                }
+                .clip(RoundedCornerShape(34.dp))
+                .then(if (liquid) Modifier else Modifier.background(if (fluid) glass.copy(alpha = 0.9f) else glass))
+                .then(if (fluid) Modifier.liquidGlass(RoundedCornerShape(34.dp), fill = 0.04f, rim = 0.55f) else Modifier)
+                .clickable(noRipple, null) { },
+        ) {
+            Column(Modifier.padding(horizontal = 12.dp, vertical = 14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                // Title pill — tap to rename.
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(cs.onSurface.copy(alpha = 0.06f))
+                        .padding(horizontal = 18.dp, vertical = 8.dp),
+                ) {
+                    BasicTextField(
+                        value = name,
+                        readOnly = onRename == null,
+                        onValueChange = { name = it.take(32) },
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.titleLarge.copy(color = cs.onSurface, textAlign = TextAlign.Center, fontWeight = FontWeight.Medium),
+                        cursorBrush = SolidColor(cs.primary),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                        keyboardActions = KeyboardActions(onDone = { focus.clearFocus() }),
+                        modifier = Modifier.width(IntrinsicTextWidth(name, onRename != null)),
+                    )
+                    if (onRename != null) {
+                        Icon(Icons.Outlined.Edit, contentDescription = "Rename", tint = cs.onSurfaceVariant, modifier = Modifier.padding(start = 6.dp).size(16.dp))
+                    }
+                }
+                subtitle?.let {
+                    Text(it, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))
+                }
+                Spacer(Modifier.height(8.dp))
+                Column(
+                    Modifier
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState()),
+                ) {
+                    apps.chunked(columns).forEachIndexed { rowIndex, row ->
+                        Row(Modifier.fillMaxWidth()) {
+                            // A folder that fits on one row sits centred, like Pixel.
+                            val centred = rowsCount == 1 && row.size < columns
+                            if (centred) Spacer(Modifier.weight((columns - row.size) / 2f))
+                            row.forEachIndexed { i, app ->
+                                val index = rowIndex * columns + i
+                                Box(
+                                    Modifier
+                                        .weight(1f)
+                                        .graphicsLayer {
+                                            // Icons pop in one after another as the panel opens.
+                                            val local = ((progress.value - 0.4f - index * 0.04f) / 0.4f).coerceIn(0f, 1f)
+                                            alpha = local
+                                            scaleX = 0.6f + 0.4f * local
+                                            scaleY = 0.6f + 0.4f * local
+                                        },
+                                ) {
+                                    AppTile(
+                                        app = app,
+                                        iconSize = iconSize,
+                                        themed = settings.themedIcons,
+                                        showLabel = true,
+                                        onClick = { bounds -> onLaunch(app, bounds) },
+                                        onLongClick = { onAppLongPress(app) },
+                                    )
+                                }
+                            }
+                            if (centred) Spacer(Modifier.weight((columns - row.size) / 2f))
+                            else repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
+                        }
+                    }
+                }
+                if (onAddApps != null) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .padding(top = 10.dp)
+                            .clip(CircleShape)
+                            .background(cs.primary.copy(alpha = 0.12f))
+                            .clickable(onClick = onAddApps)
+                            .padding(horizontal = 18.dp, vertical = 10.dp),
+                    ) {
+                        Icon(Icons.Rounded.Add, contentDescription = null, tint = cs.primary, modifier = Modifier.size(18.dp))
+                        Text("Add apps", style = MaterialTheme.typography.labelLarge, color = cs.primary, modifier = Modifier.padding(start = 6.dp))
+                    }
+                }
+                footer?.invoke()
+            }
+        }
+    }
+}
+
+/** Sizes the title field to its text so the pencil sits right after the name. */
+@Composable
+private fun IntrinsicTextWidth(text: String, editable: Boolean): Dp {
+    val chars = text.length.coerceIn(3, 20)
+    return (chars * 13).dp + if (editable) 8.dp else 0.dp
+}
+
+/** Pick apps to add to a folder or group. */
+@Composable
+fun AppPickerDialog(
+    title: String,
+    apps: List<AppItem>,
+    exclude: Set<String>,
+    onAdd: (List<String>) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var query by remember { mutableStateOf("") }
+    val picked = remember { mutableStateListOf<String>() }
+    val shown = remember(apps, query) {
+        val pool = apps.filter { it.key !in exclude }
+        if (query.isBlank()) pool else Matcher.rank(pool, query, label = { it.label })
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            Column {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    singleLine = true,
+                    placeholder = { Text("Search apps") },
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                LazyColumn(Modifier.heightIn(max = 380.dp).padding(top = 8.dp)) {
+                    items(shown, key = { it.key }) { app ->
+                        val checked = app.key in picked
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable { if (checked) picked.remove(app.key) else picked.add(app.key) }
+                                .padding(vertical = 4.dp, horizontal = 4.dp),
+                        ) {
+                            AppIcon(app.entry, 36.dp, false)
+                            Text(app.label, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(start = 12.dp))
+                            Checkbox(checked = checked, onCheckedChange = null)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                onAdd(picked.toList())
+                onDismiss()
+            }, enabled = picked.isNotEmpty()) { Text(if (picked.isEmpty()) "Add" else "Add ${picked.size}") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+/** A folder in the dock: tap (or long-press) to open it in place. */
+@Composable
+fun DockFolderTile(slot: Int, name: String, apps: List<AppItem>, settings: Settings, actions: HomeActions) {
+    val iconSize = settings.iconSize.dp.dp
+    var bounds by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
+    val bounce = remember { Animatable(1f) }
+    LaunchedEffect(apps.size) {
+        bounce.snapTo(0.78f)
+        bounce.animateTo(1f, spring(dampingRatio = 0.38f, stiffness = 420f))
+    }
+    FolderIcon(
+        apps,
+        iconSize,
+        settings.themedIcons,
+        Modifier
+            .onGloballyPositioned { bounds = it.boundsInRoot() }
+            .graphicsLayer { scaleX = bounce.value; scaleY = bounce.value }
+            .clip(RoundedCornerShape(iconSize * 0.3f))
+            .combinedClickable(
+                onClick = { actions.openDockFolder(slot, bounds) },
+                onLongClick = { actions.openDockFolder(slot, bounds) },
+                onClickLabel = "Open folder $name",
+            ),
+    )
+}
+
+/**
+ * A folder resized to 2×1 or bigger becomes a glass panel: its apps sit right there and open with one tap,
+ * so a whole category takes the space of a widget. Tap the panel (or "+N") for the full folder; long-press
+ * to move or resize it like any other item.
+ */
+@Composable
+private fun ExpandedFolder(item: HomeItem, apps: List<AppItem>, settings: Settings, actions: HomeActions) {
+    val fluid = LocalFluid.current
+    val cs = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(28.dp)
+    var bounds by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
+    var sizePx by remember { mutableStateOf(androidx.compose.ui.geometry.Size.Zero) }
+    val textColor = if (fluid) Color.White else cs.onSecondaryContainer
+    val callbacks = ItemGestureCallbacks(
+        onTap = { actions.openFolder(item, bounds) },
+        onLongRelease = { actions.startResize(item) },
+        onDragStart = { root, local -> actions.beginDrag(DragPayload.FromWorkspace(item, null), root, local, sizePx) },
+        onDrag = actions::dragTo,
+        onDragEnd = actions::endDrag,
+    )
+    Box(
+        Modifier
+            .fillMaxSize()
+            .padding(6.dp)
+            .onGloballyPositioned {
+                bounds = it.boundsInRoot()
+                sizePx = androidx.compose.ui.geometry.Size(it.size.width.toFloat(), it.size.height.toFloat())
+            }
+            .itemGestures(callbacks),
+    ) {
+        // The folder's own colour, taken from its icons; the name sits in a tab that melts into the corner.
+        val tint = rememberIconTint(apps)
+        val tabH = 30.dp
+        val tabText = if (tint.luminance() > 0.55f) Color.Black.copy(alpha = 0.85f) else Color.White
+        GooeyFolderShape(tint, tabH, item.folderName, Modifier.matchParentSize())
+        // One-column panels are narrow: smaller type and tighter padding so more of the name fits.
+        val narrow = item.w <= 1
+        Text(
+            item.folderName,
+            style = if (narrow) MaterialTheme.typography.labelSmall else MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold,
+            color = tabText,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .height(tabH)
+                .widthIn(max = 150.dp)
+                .padding(start = if (narrow) 8.dp else 14.dp, end = if (narrow) 8.dp else 16.dp, top = if (narrow) 8.dp else 6.dp),
+        )
+        BoxWithConstraints(Modifier.fillMaxSize().padding(start = 8.dp, end = 8.dp, bottom = 8.dp, top = tabH)) {
+            // Fit as many apps as the panel's real size allows (cells are often taller than wide), shrinking
+            // icons a little before giving up and showing "+N".
+            val full = settings.iconSize.dp.dp
+            val titleH = 26.dp
+            fun gridFor(icon: androidx.compose.ui.unit.Dp, withTitle: Boolean): Pair<Int, Int> {
+                val step = icon * 1.22f
+                val h = maxHeight - (if (withTitle) titleH else 0.dp)
+                return (maxWidth / step).toInt().coerceAtLeast(1) to (h / step).toInt().coerceAtLeast(1)
+            }
+            val showTitle = false
+            var icon = full
+            var grid = gridFor(icon, showTitle)
+            while (grid.first * grid.second < apps.size && icon > full * 0.72f) {
+                icon *= 0.92f
+                grid = gridFor(icon, showTitle)
+            }
+            val gCols = grid.first
+            val gRows = grid.second
+            val fits = gCols * gRows
+            val shown = if (apps.size > fits) apps.take(fits - 1) else apps
+            val more = apps.size - shown.size
+            Column(Modifier.fillMaxSize()) {
+                if (showTitle) {
+                    Text(
+                        item.folderName,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = textColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.height(titleH).padding(start = 6.dp, top = 2.dp),
+                    )
+                }
+                BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+                    val cw = maxWidth / gCols
+                    val ch = maxHeight / gRows
+                    shown.forEachIndexed { i, app ->
+                        key(app.key) {
+                            var appBounds by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
+                            Box(Modifier.offset(cw * (i % gCols), ch * (i / gCols)).size(cw, ch), contentAlignment = Alignment.Center) {
+                                AppIcon(
+                                    app.entry,
+                                    icon,
+                                    settings.themedIcons,
+                                    Modifier
+                                        .onGloballyPositioned { appBounds = it.boundsInRoot() }
+                                        .clip(RoundedCornerShape(icon * 0.3f))
+                                        .clickable(onClickLabel = app.label) { actions.launch(app, appBounds) },
+                                )
+                            }
+                        }
+                    }
+                    if (more > 0) {
+                        val i = shown.size
+                        Box(Modifier.offset(cw * (i % gCols), ch * (i / gCols)).size(cw, ch), contentAlignment = Alignment.Center) {
+                            Box(
+                                Modifier
+                                    .size(icon)
+                                    .clip(RoundedCornerShape(icon * 0.3f))
+                                    .background(textColor.copy(alpha = 0.18f))
+                                    .clickable { actions.openFolder(item, bounds) },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text("+$more", color = textColor, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Average of the folder's icon colours (vivid pixels count more), deepened a little for contrast. */
+@Composable
+private fun rememberIconTint(apps: List<AppItem>): Color {
+    val context = LocalContext.current
+    val fallback = MaterialTheme.colorScheme.secondary
+    val tint by produceState(fallback, apps.map { it.key }) {
+        value = withContext(Dispatchers.Default) {
+            runCatching {
+                var r = 0f
+                var g = 0f
+                var b = 0f
+                var weight = 0f
+                val px = 20
+                apps.take(6).forEach { app ->
+                    val drawable = app.entry.info.getIcon(0) ?: return@forEach
+                    val bmp = android.graphics.Bitmap.createBitmap(px, px, android.graphics.Bitmap.Config.ARGB_8888)
+                    val canvas = android.graphics.Canvas(bmp)
+                    drawable.setBounds(0, 0, px, px)
+                    drawable.draw(canvas)
+                    val hsv = FloatArray(3)
+                    for (y in 0 until px) for (x in 0 until px) {
+                        val c = bmp.getPixel(x, y)
+                        val a = android.graphics.Color.alpha(c) / 255f
+                        if (a < 0.5f) continue
+                        android.graphics.Color.colorToHSV(c, hsv)
+                        val w = a * (0.15f + hsv[1] * hsv[2])
+                        r += android.graphics.Color.red(c) * w
+                        g += android.graphics.Color.green(c) * w
+                        b += android.graphics.Color.blue(c) * w
+                        weight += w
+                    }
+                    bmp.recycle()
+                }
+                if (weight == 0f) fallback else {
+                    val avg = Color(r / weight / 255f, g / weight / 255f, b / weight / 255f)
+                    androidx.compose.ui.graphics.lerp(avg, Color.Black, 0.18f)
+                }
+            }.getOrDefault(fallback)
+        }
+    }
+    return tint
+}
+
+/**
+ * The big folder's silhouette: a panel plus a name tab in its top-right corner, drawn as liquid (metaball
+ * goo) so the tab melts into the panel instead of sitting on it, filled with the folder's own colour.
+ */
+@Composable
+private fun GooeyFolderShape(tint: Color, tabH: Dp, name: String, modifier: Modifier) {
+    val density = LocalDensity.current
+    val measurer = androidx.compose.ui.text.rememberTextMeasurer()
+    val labelStyle = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold)
+    val tabW = with(density) {
+        (measurer.measure(name, labelStyle, maxLines = 1).size.width.toDp() + 30.dp).coerceIn(56.dp, 150.dp)
+    }
+    val goo = LocalFluid.current && gooSupported && Build.VERSION.SDK_INT >= 31
+    val blur = with(density) { 9.dp.toPx() }
+    Canvas(modifier.graphicsLayer { if (goo) renderEffect = gooEffect(blur, 0.62f) else alpha = 0.62f }) {
+        val tab = tabH.toPx()
+        val radius = 26.dp.toPx()
+        val tw = tabW.toPx().coerceAtMost(size.width * 0.8f)
+        // Panel starts half a tab down; the tab sticks up out of the top-right corner.
+        drawRoundRect(tint, topLeft = Offset(0f, tab * 0.55f), size = androidx.compose.ui.geometry.Size(size.width, size.height - tab * 0.55f), cornerRadius = androidx.compose.ui.geometry.CornerRadius(radius))
+        drawRoundRect(tint, topLeft = Offset(size.width - tw, 0f), size = androidx.compose.ui.geometry.Size(tw, tab), cornerRadius = androidx.compose.ui.geometry.CornerRadius(tab / 2))
+    }
+}

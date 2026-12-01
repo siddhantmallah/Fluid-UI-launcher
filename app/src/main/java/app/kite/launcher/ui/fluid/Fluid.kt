@@ -1,0 +1,156 @@
+package app.kite.launcher.ui.fluid
+
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
+import android.graphics.Shader
+import android.os.Build
+import androidx.annotation.RequiresApi
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RenderEffect
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.asComposeRenderEffect
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.unit.dp
+import kotlin.math.cos
+import kotlin.math.sin
+
+/** True when the "Fluid design" style is on. */
+val LocalFluid = compositionLocalOf { false }
+
+/** Liquid-glass effects that need RenderEffect (Android 12+). */
+val gooSupported: Boolean get() = Build.VERSION.SDK_INT >= 31
+
+/** Where the last long-pressed icon was (root coordinates), so the liquid menu can grow out of it. */
+object LongPressAnchor {
+    @Volatile var last: Rect? = null
+}
+
+/** Where the home screen was last long-pressed (root px) — the home menu pours out from there. */
+object HomePressPoint {
+    @Volatile var last: Offset? = null
+}
+
+/**
+ * Frosted "liquid glass": a translucent fill that's brighter at the top, a soft specular highlight in the
+ * top-left corner, and a bright-to-faint rim — the look of the glass pills in the reference design.
+ */
+fun Modifier.liquidGlass(shape: Shape, tint: Color = Color.White, fill: Float = 0.2f, rim: Float = 0.55f): Modifier =
+    this
+        .clip(shape)
+        .background(Brush.verticalGradient(listOf(tint.copy(alpha = (fill * 1.3f).coerceAtMost(1f)), tint.copy(alpha = fill * 0.65f))), shape)
+        .drawBehind {
+            drawRect(
+                Brush.radialGradient(
+                    listOf(Color.White.copy(alpha = 0.28f * rim), Color.Transparent),
+                    center = Offset(size.width * 0.18f, size.height * 0.05f),
+                    radius = size.maxDimension * 0.55f,
+                ),
+            )
+        }
+        .border(
+            1.dp,
+            Brush.linearGradient(
+                listOf(Color.White.copy(alpha = rim), Color.White.copy(alpha = 0.05f), Color.White.copy(alpha = rim * 0.45f)),
+                start = Offset.Zero,
+                end = Offset.Infinite,
+            ),
+            shape,
+        )
+
+/**
+ * The "gooey" metaball effect: blur the shapes, then snap alpha back to hard edges. Shapes that come close
+ * melt together with a liquid neck, and pull apart like drops. [alpha] is the final translucency.
+ */
+@RequiresApi(31)
+fun gooEffect(blurPx: Float, alpha: Float = 1f): RenderEffect {
+    val blur = android.graphics.RenderEffect.createBlurEffect(blurPx, blurPx, Shader.TileMode.DECAL)
+    val gain = 36f
+    val threshold = ColorMatrix(
+        floatArrayOf(
+            1f, 0f, 0f, 0f, 0f,
+            0f, 1f, 0f, 0f, 0f,
+            0f, 0f, 1f, 0f, 0f,
+            0f, 0f, 0f, gain, -gain * 128f,
+        ),
+    )
+    val sharp = android.graphics.RenderEffect.createColorFilterEffect(ColorMatrixColorFilter(threshold), blur)
+    if (alpha >= 1f) return sharp.asComposeRenderEffect()
+    val fade = ColorMatrix().apply { setScale(1f, 1f, 1f, alpha) }
+    return android.graphics.RenderEffect.createColorFilterEffect(ColorMatrixColorFilter(fade), sharp).asComposeRenderEffect()
+}
+
+/** Slowly drifting colour wash from the Material You palette — the warm blurred gradients in the reference. */
+@Composable
+fun AuroraBackdrop(modifier: Modifier = Modifier, strength: Float = 0.45f) {
+    val cs = MaterialTheme.colorScheme
+    val colors = remember(cs.primary, cs.tertiary, cs.secondaryContainer) {
+        listOf(cs.primary, cs.tertiary, cs.primaryContainer, cs.secondaryContainer)
+    }
+    val t by rememberInfiniteTransition(label = "aurora").animateFloat(
+        initialValue = 0f,
+        targetValue = (2 * Math.PI).toFloat(),
+        animationSpec = infiniteRepeatable(tween(26_000, easing = LinearEasing), RepeatMode.Restart),
+        label = "aurora-t",
+    )
+    Canvas(modifier.fillMaxSize()) {
+        val w = size.width
+        val h = size.height
+        val blobs = listOf(
+            Triple(Offset(w * (0.15f + 0.1f * cos(t)), h * (0.18f + 0.06f * sin(t * 1.3f))), w * 0.75f, colors[0]),
+            Triple(Offset(w * (0.9f + 0.08f * sin(t * 0.8f)), h * (0.45f + 0.08f * cos(t))), w * 0.7f, colors[1]),
+            Triple(Offset(w * (0.3f + 0.12f * sin(t * 1.1f)), h * (0.85f + 0.05f * cos(t * 0.7f))), w * 0.8f, colors[2]),
+            Triple(Offset(w * (0.75f + 0.1f * cos(t * 1.4f)), h * (0.05f + 0.05f * sin(t))), w * 0.5f, colors[3]),
+        )
+        blobs.forEach { (center, radius, color) ->
+            drawCircle(Brush.radialGradient(listOf(color.copy(alpha = strength), Color.Transparent), center, radius), radius, center)
+        }
+    }
+}
+
+/** Springy "arrive" for staggered items: fades and settles in after [index] × 55 ms. */
+@Composable
+fun FluidEnter(index: Int, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    val fluid = LocalFluid.current
+    val progress = remember { Animatable(if (fluid) 0f else 1f) }
+    LaunchedEffect(Unit) {
+        if (fluid) {
+            kotlinx.coroutines.delay(index * 55L)
+            progress.animateTo(1f, spring(dampingRatio = 0.62f, stiffness = 320f))
+        }
+    }
+    Box(
+        modifier.graphicsLayer {
+            val p = progress.value
+            alpha = p.coerceIn(0f, 1f)
+            val s = 0.7f + 0.3f * p
+            scaleX = s
+            scaleY = s
+            translationY = (1f - p) * -14.dp.toPx()
+        },
+    ) { content() }
+}

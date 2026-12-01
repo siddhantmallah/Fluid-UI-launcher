@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Kite</string>
+    <string name="settings_label">Kite Settings</string>
+    <string name="a11y_label">Kite gestures</string>
+    <string name="listener_label">Kite notification dots &amp; Now Playing</string>
+    <string name="a11y_description">Lets Kite lock the screen when you double-tap the home screen, and open the notification shade when you swipe down. Kite never reads what is on your screen.</string>
+</resources>

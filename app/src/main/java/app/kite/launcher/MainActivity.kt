@@ -1,0 +1,135 @@
+package app.kite.launcher
+
+import android.appwidget.AppWidgetManager
+import android.appwidget.AppWidgetProviderInfo
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.graphics.Color
+import android.os.Build
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
+import androidx.lifecycle.Lifecycle
+import app.kite.launcher.system.SystemActions
+import app.kite.launcher.ui.LauncherRoot
+
+/** The home screen. */
+class MainActivity : ComponentActivity() {
+    private val vm: LauncherViewModel by viewModels()
+    private val widgets get() = kite.widgets
+
+    /** A widget between "picked" and "placed" (waiting on permission or its setup screen). */
+    private data class PendingWidget(val id: Int, val info: AppWidgetProviderInfo, val w: Int, val h: Int)
+
+    private var pending: PendingWidget? = null
+
+    private val bindWidget = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val p = pending ?: return@registerForActivityResult
+        if (result.resultCode == RESULT_OK) configureOrPlace(p) else cancelPending()
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
+        )
+        super.onCreate(savedInstanceState)
+        if (Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
+        // A home screen has nowhere to go back to. Panels register their own (higher-priority) handlers.
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() = Unit
+        })
+        setContent { LauncherRoot(vm, onAddWidget = ::addWidget) }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        widgets.startListening()
+        vm.refreshUsage()
+        kite.media.start()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (intent.action == Intent.ACTION_MAIN && intent.hasCategory(Intent.CATEGORY_HOME)) {
+            // Home pressed: animate if we were already showing, snap if coming back from an app.
+            vm.onHome(animate = lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
+        }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        widgets.stopListening()
+        // Come back to a clean home screen after opening an app.
+        vm.onHome(animate = false)
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        widgets.releaseViews()
+    }
+
+    // ---- adding widgets: allocate id → ask permission to bind → run its setup screen → place ----------
+
+    private fun addWidget(info: AppWidgetProviderInfo, w: Int, h: Int) {
+        cancelPending()
+        val id = widgets.allocate()
+        val p = PendingWidget(id, info, w, h)
+        pending = p
+        val bound = runCatching { widgets.manager.bindAppWidgetIdIfAllowed(id, info.profile, info.provider, null) }.getOrDefault(false)
+        if (bound) {
+            configureOrPlace(p)
+        } else {
+            val intent = Intent(AppWidgetManager.ACTION_APPWIDGET_BIND)
+                .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
+                .putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER, info.provider)
+                .putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER_PROFILE, info.profile)
+            try {
+                bindWidget.launch(intent)
+            } catch (e: ActivityNotFoundException) {
+                cancelPending()
+                SystemActions.toast(this, "This phone doesn't allow adding that widget")
+            }
+        }
+    }
+
+    private fun configureOrPlace(p: PendingWidget) {
+        if (widgets.needsConfiguration(p.info)) {
+            try {
+                widgets.host.startAppWidgetConfigureActivityForResult(this, p.id, 0, REQUEST_CONFIGURE, null)
+                return
+            } catch (e: Exception) {
+                // Setup screen unavailable — place it anyway; most widgets cope.
+            }
+        }
+        place(p)
+    }
+
+    private fun place(p: PendingWidget) {
+        pending = null
+        vm.addWidget(p.id, p.w, p.h)
+    }
+
+    private fun cancelPending() {
+        pending?.let { widgets.delete(it.id) }
+        pending = null
+    }
+
+    @Deprecated("Needed for AppWidgetHost.startAppWidgetConfigureActivityForResult")
+    @Suppress("DEPRECATION")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQUEST_CONFIGURE) return
+        val p = pending ?: return
+        if (resultCode == RESULT_OK) place(p) else cancelPending()
+    }
+
+    private companion object {
+        const val REQUEST_CONFIGURE = 0x4B1
+    }
+}

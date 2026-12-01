@@ -1,0 +1,211 @@
+package app.kite.launcher.ui.home
+
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import app.kite.launcher.AppItem
+import app.kite.launcher.data.HomeItem
+import app.kite.launcher.data.HomeLayout
+import app.kite.launcher.data.ItemType
+import kotlin.math.floor
+import kotlin.math.roundToInt
+
+/** What is being dragged. */
+sealed interface DragPayload {
+    val app: AppItem?
+    val spanW: Int
+    val spanH: Int
+
+    data class FromDrawer(override val app: AppItem) : DragPayload {
+        override val spanW = 1
+        override val spanH = 1
+    }
+
+    data class FromWorkspace(val item: HomeItem, override val app: AppItem?) : DragPayload {
+        override val spanW get() = item.w
+        override val spanH get() = item.h
+    }
+
+    data class FromDock(val slot: Int, override val app: AppItem, val suggested: Boolean) : DragPayload {
+        override val spanW = 1
+        override val spanH = 1
+    }
+}
+
+val DragPayload.isApp: Boolean
+    get() = app != null && (this !is DragPayload.FromWorkspace || item.type == ItemType.App)
+
+val DragPayload.isFolder: Boolean
+    get() = this is DragPayload.FromWorkspace && item.type == ItemType.Folder
+
+/** Where it would land. */
+sealed interface DropTarget {
+    data class Cell(val x: Int, val y: Int, val page: Int = 0) : DropTarget
+    data class Dock(val slot: Int) : DropTarget
+    data object Remove : DropTarget
+    data object Uninstall : DropTarget
+    data object None : DropTarget
+}
+
+/** Screen positions (root coordinates) of the drop areas, reported by the composables that draw them. */
+@Stable
+class HomeGeometry {
+    var workspace by mutableStateOf(Rect.Zero)
+    var dock by mutableStateOf(Rect.Zero)
+    var removeZone by mutableStateOf(Rect.Zero)
+    var uninstallZone by mutableStateOf(Rect.Zero)
+    var cols by mutableIntStateOf(4)
+    var rows by mutableIntStateOf(5)
+    var dockSlots by mutableIntStateOf(4)
+    var currentPage by mutableIntStateOf(0)
+
+    val cellWidth: Float get() = if (cols > 0) workspace.width / cols else 0f
+    val cellHeight: Float get() = if (rows > 0) workspace.height / rows else 0f
+}
+
+@Stable
+class DragState {
+    var payload by mutableStateOf<DragPayload?>(null)
+        private set
+    var position by mutableStateOf(Offset.Zero)
+        private set
+
+    /** Finger offset inside the dragged shadow, and the shadow's size (px). */
+    var grab = Offset.Zero
+        private set
+    var ghostSize = Size.Zero
+        private set
+
+    val active: Boolean get() = payload != null
+
+    /** Where the drag started (root px) — a cancelled drop flies back here. */
+    var origin = Offset.Zero
+        private set
+
+    /** The settled reading of the hover (merge or make room), updated after a short dwell. */
+    var hover by mutableStateOf<Hover?>(null)
+
+    /** Where (root px, centre) and how big the ghost was last drawn — the release animation starts there. */
+    var ghostCenter = Offset.Zero
+    var ghostScale = 1f
+
+    /** The icon flying into place after you let go. */
+    var settle by mutableStateOf<Settle?>(null)
+
+    fun start(payload: DragPayload, at: Offset, grab: Offset, size: Size) {
+        this.grab = grab
+        this.ghostSize = size
+        this.position = at
+        this.origin = at
+        this.hover = null
+        this.payload = payload
+    }
+
+    fun move(to: Offset) {
+        position = to
+    }
+
+    fun end(): DragPayload? = payload.also {
+        payload = null
+        hover = null
+    }
+
+    fun target(g: HomeGeometry): DropTarget {
+        val p = payload ?: return DropTarget.None
+        val pos = position
+        if (g.removeZone.contains(pos)) return DropTarget.Remove
+        if (g.uninstallZone.contains(pos)) return DropTarget.Uninstall
+        if ((p.isApp || p.isFolder) && g.dock.contains(pos) && g.dockSlots > 0) {
+            val slot = floor((pos.x - g.dock.left) / (g.dock.width / g.dockSlots)).toInt().coerceIn(0, g.dockSlots - 1)
+            return DropTarget.Dock(slot)
+        }
+        if (g.workspace.contains(pos) && g.cellWidth > 0f && g.cellHeight > 0f) {
+            val w = p.spanW.coerceIn(1, g.cols)
+            val h = p.spanH.coerceIn(1, g.rows)
+            return if (w == 1 && h == 1) {
+                DropTarget.Cell(
+                    floor((pos.x - g.workspace.left) / g.cellWidth).toInt().coerceIn(0, g.cols - 1),
+                    floor((pos.y - g.workspace.top) / g.cellHeight).toInt().coerceIn(0, g.rows - 1),
+                    g.currentPage,
+                )
+            } else {
+                val topLeft = pos - grab
+                DropTarget.Cell(
+                    ((topLeft.x - g.workspace.left) / g.cellWidth).roundToInt().coerceIn(0, g.cols - w),
+                    ((topLeft.y - g.workspace.top) / g.cellHeight).roundToInt().coerceIn(0, g.rows - h),
+                    g.currentPage,
+                )
+            }
+        }
+        return DropTarget.None
+    }
+}
+
+/**
+ * What the finger means right now. Over the middle of an app or folder it merges; anywhere else on an
+ * occupied cell the occupants slide out of the way ([displaced]) so the dragged item can land there.
+ */
+data class Hover(
+    val cell: DropTarget.Cell,
+    val mergeWith: HomeItem? = null,
+    val displaced: Map<Long, Pair<Int, Int>> = emptyMap(),
+)
+
+/** How a drop should be applied, decided by the live preview. */
+data class DropPlan(val merge: Boolean, val displaced: Map<Long, Pair<Int, Int>>)
+
+fun Hover.toPlan() = DropPlan(merge = mergeWith != null, displaced = displaced)
+
+/** The release animation: the ghost flies [from] → [to] and ends at [endScale] (0 = swallowed). */
+data class Settle(
+    val payload: DragPayload,
+    val from: Offset,
+    val to: Offset,
+    val startScale: Float,
+    val endScale: Float,
+    val hideCell: DropTarget.Cell?,
+    val page: Int = -1,
+    val displaced: Map<Long, Pair<Int, Int>> = emptyMap(),
+    val id: Long = System.nanoTime(),
+)
+
+fun DragState.readHover(g: HomeGeometry, items: List<HomeItem>, iconCenterLift: Float): Hover? {
+    val p = payload ?: return null
+    val cell = target(g) as? DropTarget.Cell ?: return null
+    val draggedId = (p as? DragPayload.FromWorkspace)?.item?.id
+    val pageItems = items.filter { it.page == cell.page && it.id != draggedId }
+    val w = p.spanW.coerceIn(1, g.cols)
+    val h = p.spanH.coerceIn(1, g.rows)
+    if (p.isApp) {
+        val occupant = pageItems.firstOrNull { it.overlaps(cell.x, cell.y, 1, 1) }
+        if (occupant != null && (occupant.type == ItemType.App || occupant.type == ItemType.Folder)) {
+            val center = Offset(
+                g.workspace.left + g.cellWidth * (cell.x + 0.5f),
+                g.workspace.top + g.cellHeight * (cell.y + 0.5f) - iconCenterLift,
+            )
+            val radius = minOf(g.cellWidth, g.cellHeight) * 0.36f
+            if ((position - center).getDistance() < radius) return Hover(cell, mergeWith = occupant)
+        }
+    }
+    val blockers = pageItems.filter { it.overlaps(cell.x, cell.y, w, h) }
+    if (blockers.isEmpty()) return Hover(cell)
+    // Reserve the landing area, then nudge each blocker to the closest free spot (often the dragged item's old cell).
+    var layout = HomeLayout(pageItems).add(ItemType.App, "\u0000hole", cell.x, cell.y, w, h, cell.page)
+    val moved = LinkedHashMap<Long, Pair<Int, Int>>()
+    // Dragging within the page: blockers first try to swap into the space the dragged item left behind.
+    val from = (p as? DragPayload.FromWorkspace)?.item?.takeIf { it.page == cell.page }
+    for (b in blockers) {
+        val swapX = from?.let { it.x + (b.x - cell.x) }
+        val swapY = from?.let { it.y + (b.y - cell.y) }
+        val swap = if (swapX != null && swapY != null && layout.fits(swapX, swapY, b.w, b.h, g.cols, g.rows, except = b.id, page = cell.page)) swapX to swapY else null
+        val spot = swap ?: layout.nearestSpot(b.w, b.h, g.cols, g.rows, b.x, b.y, except = b.id, page = cell.page) ?: return Hover(cell)
+        layout = layout.update(b.id) { it.copy(x = spot.first, y = spot.second) }
+        moved[b.id] = spot
+    }
+    return Hover(cell, displaced = moved)
+}

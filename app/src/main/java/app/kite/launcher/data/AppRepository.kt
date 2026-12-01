@@ -1,0 +1,361 @@
+package app.kite.launcher.data
+
+import android.content.BroadcastReceiver
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.ApplicationInfo
+import android.content.pm.LauncherActivityInfo
+import android.content.pm.LauncherApps
+import android.content.pm.PackageManager
+import android.content.pm.ShortcutInfo
+import android.graphics.Bitmap
+import android.graphics.Rect
+import android.graphics.drawable.AdaptiveIconDrawable
+import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.Drawable
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.Process
+import android.os.UserHandle
+import android.os.UserManager
+import android.provider.MediaStore
+import android.util.LruCache
+import androidx.annotation.RequiresApi
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.core.content.ContextCompat
+import androidx.core.graphics.drawable.toBitmap
+import app.kite.launcher.MainActivity
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.text.Collator
+
+enum class ProfileKind(val title: String) { Personal("Personal"), Work("Work"), Private("Private"), Clone("Clone") }
+
+/** One launchable activity, in one user profile. */
+data class AppEntry(
+    val key: String,
+    val component: ComponentName,
+    val user: UserHandle,
+    val label: String,
+    val profile: ProfileKind,
+    val canUninstall: Boolean,
+    internal val info: LauncherActivityInfo,
+) {
+    val packageName: String get() = component.packageName
+}
+
+data class Profile(val user: UserHandle, val kind: ProfileKind, val quiet: Boolean)
+
+/** Colours for Material You themed icons (Android 13+). */
+data class IconStyle(val themed: Boolean, val background: Int, val foreground: Int)
+
+/**
+ * Talks to [LauncherApps] — the platform API every launcher uses — so work profiles,
+ * Private Space, app shortcuts and package changes all come for free.
+ */
+class AppRepository(private val context: Context) {
+    private val launcherApps = context.getSystemService(LauncherApps::class.java)
+    private val userManager = context.getSystemService(UserManager::class.java)
+    private val pm: PackageManager = context.packageManager
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val reloads = Channel<Unit>(Channel.CONFLATED)
+
+    private val _apps = MutableStateFlow<List<AppEntry>>(emptyList())
+    val apps: StateFlow<List<AppEntry>> = _apps.asStateFlow()
+
+    private val _profiles = MutableStateFlow<List<Profile>>(emptyList())
+    val profiles: StateFlow<List<Profile>> = _profiles.asStateFlow()
+
+    @Volatile private var shortcutCache: List<ShortcutInfo>? = null
+
+    private val iconCache = object : LruCache<String, ImageBitmap>(
+        (Runtime.getRuntime().maxMemory() / 8).coerceAtMost(48L * 1024 * 1024).toInt(),
+    ) {
+        override fun sizeOf(key: String, value: ImageBitmap) = value.width * value.height * 4
+    }
+
+    private val callback = object : LauncherApps.Callback() {
+        override fun onPackageRemoved(packageName: String, user: UserHandle) = changed(packageName)
+        override fun onPackageAdded(packageName: String, user: UserHandle) = changed(packageName)
+        override fun onPackageChanged(packageName: String, user: UserHandle) = changed(packageName)
+        override fun onPackagesAvailable(packageNames: Array<String>, user: UserHandle, replacing: Boolean) =
+            packageNames.forEach(::changed)
+        override fun onPackagesUnavailable(packageNames: Array<String>, user: UserHandle, replacing: Boolean) =
+            packageNames.forEach(::changed)
+        override fun onShortcutsChanged(packageName: String, shortcuts: List<ShortcutInfo>, user: UserHandle) {
+            shortcutCache = null
+            evict("sc:$packageName/")
+        }
+    }
+
+    private val profileReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) = refresh()
+    }
+
+    init {
+        launcherApps.registerCallback(callback, Handler(Looper.getMainLooper()))
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_MANAGED_PROFILE_ADDED)
+            addAction(Intent.ACTION_MANAGED_PROFILE_REMOVED)
+            addAction(Intent.ACTION_MANAGED_PROFILE_AVAILABLE)
+            addAction(Intent.ACTION_MANAGED_PROFILE_UNAVAILABLE)
+            addAction(Intent.ACTION_MANAGED_PROFILE_UNLOCKED)
+            // Android 15+ (Private Space and other profile types).
+            addAction("android.intent.action.PROFILE_ADDED")
+            addAction("android.intent.action.PROFILE_REMOVED")
+            addAction("android.intent.action.PROFILE_AVAILABLE")
+            addAction("android.intent.action.PROFILE_UNAVAILABLE")
+        }
+        ContextCompat.registerReceiver(context, profileReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+        scope.launch {
+            for (request in reloads) runCatching { load() }
+        }
+        refresh()
+    }
+
+    fun refresh() {
+        reloads.trySend(Unit)
+    }
+
+    private fun changed(packageName: String) {
+        evict("$packageName/")
+        evict("sc:$packageName/")
+        shortcutCache = null
+        refresh()
+    }
+
+    private fun evict(prefix: String) {
+        iconCache.snapshot().keys.filter { it.startsWith(prefix) }.forEach { iconCache.remove(it) }
+    }
+
+    private fun load() {
+        val me = Process.myUserHandle()
+        val users = launcherApps.profiles
+        val profiles = users.map { user ->
+            Profile(user, kindOf(user), user != me && runCatching { userManager.isQuietModeEnabled(user) }.getOrDefault(false))
+        }
+        val kinds = profiles.associate { it.user to it.kind }
+        val selfHome = ComponentName(context, MainActivity::class.java)
+        val list = users.flatMap { user ->
+            launcherApps.getActivityList(null, user).mapNotNull { info ->
+                val cn = info.componentName
+                if (cn == selfHome) return@mapNotNull null
+                AppEntry(
+                    key = keyOf(cn, user),
+                    component = cn,
+                    user = user,
+                    label = info.label?.toString()?.trim().orEmpty().ifEmpty { cn.packageName },
+                    profile = kinds[user] ?: ProfileKind.Work,
+                    canUninstall = info.applicationInfo.flags and ApplicationInfo.FLAG_SYSTEM == 0,
+                    info = info,
+                )
+            }
+        }
+        val collator = Collator.getInstance()
+        _profiles.value = profiles.sortedBy { it.kind.ordinal }
+        _apps.value = list.sortedWith(compareBy(collator) { it.label })
+    }
+
+    private fun keyOf(cn: ComponentName, user: UserHandle) =
+        "${cn.flattenToShortString()}#${userManager.getSerialNumberForUser(user)}"
+
+    private fun kindOf(user: UserHandle): ProfileKind {
+        if (user == Process.myUserHandle()) return ProfileKind.Personal
+        if (Build.VERSION.SDK_INT >= 35) {
+            val type = runCatching { launcherApps.getLauncherUserInfo(user)?.userType }.getOrNull()
+            return when (type) {
+                "android.os.usertype.profile.PRIVATE" -> ProfileKind.Private
+                "android.os.usertype.profile.CLONE" -> ProfileKind.Clone
+                else -> ProfileKind.Work
+            }
+        }
+        return ProfileKind.Work
+    }
+
+    /** Pause/resume a work profile, or lock/unlock Private Space. Only the default launcher may do this. */
+    fun setQuietMode(user: UserHandle, quiet: Boolean): Boolean {
+        if (Build.VERSION.SDK_INT < 28) return false
+        return try {
+            userManager.requestQuietModeEnabled(quiet, user)
+            true
+        } catch (e: SecurityException) {
+            false
+        } finally {
+            refresh()
+        }
+    }
+
+    // ---- launching ---------------------------------------------------------------------------
+
+    fun launch(app: AppEntry, bounds: Rect?, options: Bundle?): Boolean = try {
+        launcherApps.startMainActivity(app.component, app.user, bounds, options)
+        true
+    } catch (e: Exception) {
+        false
+    }
+
+    fun openAppInfo(app: AppEntry, bounds: Rect? = null) {
+        runCatching { launcherApps.startAppDetailsActivity(app.component, app.user, bounds, null) }
+    }
+
+    fun uninstall(app: AppEntry) {
+        val intent = Intent(Intent.ACTION_DELETE, Uri.fromParts("package", app.packageName, null))
+            .putExtra("android.intent.extra.USER", app.user)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        runCatching { context.startActivity(intent) }
+    }
+
+    // ---- app shortcuts (long-press actions like "New message") ---------------------------------
+
+    fun hasShortcutAccess(): Boolean = runCatching { launcherApps.hasShortcutHostPermission() }.getOrDefault(false)
+
+    suspend fun shortcutsFor(app: AppEntry): List<ShortcutInfo> = withContext(Dispatchers.IO) {
+        if (!hasShortcutAccess()) return@withContext emptyList()
+        val query = LauncherApps.ShortcutQuery()
+            .setPackage(app.packageName)
+            .setActivity(app.component)
+            .setQueryFlags(LauncherApps.ShortcutQuery.FLAG_MATCH_DYNAMIC or LauncherApps.ShortcutQuery.FLAG_MATCH_MANIFEST)
+        runCatching { launcherApps.getShortcuts(query, app.user).orEmpty() }.getOrDefault(emptyList())
+            .filter { it.isEnabled }
+            .sortedWith(compareBy({ if (it.isDeclaredInManifest) 0 else 1 }, { it.rank }))
+            .take(5)
+    }
+
+    suspend fun allShortcuts(): List<ShortcutInfo> = withContext(Dispatchers.IO) {
+        shortcutCache?.let { return@withContext it }
+        if (!hasShortcutAccess()) return@withContext emptyList()
+        val query = LauncherApps.ShortcutQuery()
+            .setQueryFlags(LauncherApps.ShortcutQuery.FLAG_MATCH_DYNAMIC or LauncherApps.ShortcutQuery.FLAG_MATCH_MANIFEST)
+        val list = launcherApps.profiles.flatMap { user ->
+            runCatching { launcherApps.getShortcuts(query, user).orEmpty() }.getOrDefault(emptyList())
+        }.filter { it.isEnabled }
+        shortcutCache = list
+        list
+    }
+
+    fun startShortcut(shortcut: ShortcutInfo, bounds: Rect?): Boolean =
+        runCatching { launcherApps.startShortcut(shortcut, bounds, null) }.isSuccess
+
+    fun serialOf(user: UserHandle): Long = userManager.getSerialNumberForUser(user)
+
+    private fun userOf(serial: Long): UserHandle? = runCatching { userManager.getUserForSerialNumber(serial) }.getOrNull()
+
+    /** The live ShortcutInfo behind a shortcut placed on the home screen (null if the app removed it). */
+    suspend fun shortcutFor(item: HomeItem): ShortcutInfo? = withContext(Dispatchers.IO) {
+        val user = userOf(item.shortcutUserSerial) ?: return@withContext null
+        if (!hasShortcutAccess()) return@withContext null
+        val query = LauncherApps.ShortcutQuery()
+            .setPackage(item.shortcutPackage)
+            .setShortcutIds(listOf(item.shortcutId))
+            .setQueryFlags(
+                LauncherApps.ShortcutQuery.FLAG_MATCH_PINNED or LauncherApps.ShortcutQuery.FLAG_MATCH_DYNAMIC or
+                    LauncherApps.ShortcutQuery.FLAG_MATCH_MANIFEST,
+            )
+        runCatching { launcherApps.getShortcuts(query, user)?.firstOrNull() }.getOrNull()
+    }
+
+    fun startShortcut(item: HomeItem, bounds: Rect?): Boolean {
+        val user = userOf(item.shortcutUserSerial) ?: return false
+        return runCatching { launcherApps.startShortcut(item.shortcutPackage, item.shortcutId, bounds, null, user) }.isSuccess
+    }
+
+    private fun pinnedIds(packageName: String, user: UserHandle): List<String> {
+        val query = LauncherApps.ShortcutQuery().setPackage(packageName).setQueryFlags(LauncherApps.ShortcutQuery.FLAG_MATCH_PINNED)
+        return runCatching { launcherApps.getShortcuts(query, user).orEmpty().map { it.id } }.getOrDefault(emptyList())
+    }
+
+    suspend fun pinShortcut(shortcut: ShortcutInfo) = withContext(Dispatchers.IO) {
+        if (!hasShortcutAccess()) return@withContext
+        val ids = (pinnedIds(shortcut.`package`, shortcut.userHandle) + shortcut.id).distinct()
+        runCatching { launcherApps.pinShortcuts(shortcut.`package`, ids, shortcut.userHandle) }
+    }
+
+    suspend fun unpinShortcut(item: HomeItem) = withContext(Dispatchers.IO) {
+        val user = userOf(item.shortcutUserSerial) ?: return@withContext
+        if (!hasShortcutAccess()) return@withContext
+        val ids = pinnedIds(item.shortcutPackage, user) - item.shortcutId
+        runCatching { launcherApps.pinShortcuts(item.shortcutPackage, ids, user) }
+    }
+
+    suspend fun shortcutIcon(shortcut: ShortcutInfo, sizePx: Int): ImageBitmap? = withContext(Dispatchers.IO) {
+        val key = "sc:${shortcut.`package`}/${shortcut.id}#${shortcut.userHandle.hashCode()}|$sizePx"
+        iconCache.get(key)?.let { return@withContext it }
+        val drawable = runCatching {
+            launcherApps.getShortcutIconDrawable(shortcut, context.resources.displayMetrics.densityDpi)
+        }.getOrNull() ?: return@withContext null
+        drawable.toBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888).asImageBitmap().also { iconCache.put(key, it) }
+    }
+
+    // ---- icons -----------------------------------------------------------------------------------
+
+    fun cachedIcon(app: AppEntry, sizePx: Int, style: IconStyle): ImageBitmap? = iconCache.get(iconKey(app, sizePx, style))
+
+    suspend fun icon(app: AppEntry, sizePx: Int, style: IconStyle): ImageBitmap = withContext(Dispatchers.IO) {
+        val key = iconKey(app, sizePx, style)
+        iconCache.get(key)?.let { return@withContext it }
+        renderIcon(app, sizePx, style).also { iconCache.put(key, it) }
+    }
+
+    private fun iconKey(app: AppEntry, sizePx: Int, style: IconStyle) =
+        "${app.key}|$sizePx|${if (style.themed) "${style.background}:${style.foreground}" else "n"}"
+
+    private fun renderIcon(app: AppEntry, sizePx: Int, style: IconStyle): ImageBitmap {
+        val density = context.resources.displayMetrics.densityDpi
+        var drawable: Drawable = runCatching { app.info.getIcon(density) }.getOrNull() ?: pm.defaultActivityIcon
+        if (style.themed && Build.VERSION.SDK_INT >= 33) drawable = themed(drawable, style) ?: drawable
+        if (app.user != Process.myUserHandle()) drawable = pm.getUserBadgedIcon(drawable, app.user)
+        return drawable.toBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888).asImageBitmap()
+    }
+
+    /** Material You themed icon: the app's monochrome layer tinted with the wallpaper palette. */
+    @RequiresApi(33)
+    private fun themed(drawable: Drawable, style: IconStyle): Drawable? {
+        val mono = (drawable as? AdaptiveIconDrawable)?.monochrome ?: return null
+        val tinted = mono.constantState?.newDrawable()?.mutate() ?: mono.mutate()
+        tinted.setTint(style.foreground)
+        return AdaptiveIconDrawable(ColorDrawable(style.background), tinted)
+    }
+
+    // ---- first-run defaults -----------------------------------------------------------------------
+
+    /** Phone, messages, browser and camera — whatever the user has set as default. */
+    fun defaultFavoritePackages(): List<String> {
+        val intents = listOf(
+            Intent(Intent.ACTION_DIAL),
+            Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_MESSAGING),
+            Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_BROWSER),
+            Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA),
+        )
+        return intents.mapNotNull(::resolvePackage).distinct()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun resolvePackage(intent: Intent): String? = runCatching {
+        val resolved = if (Build.VERSION.SDK_INT >= 33) {
+            pm.resolveActivity(intent, PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_DEFAULT_ONLY.toLong()))
+        } else {
+            pm.resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY)
+        }?.activityInfo?.packageName
+        // "android" means the system chooser: no default picked, so take the first candidate.
+        if (resolved != null && resolved != "android") {
+            resolved
+        } else if (Build.VERSION.SDK_INT >= 33) {
+            pm.queryIntentActivities(intent, PackageManager.ResolveInfoFlags.of(0)).firstOrNull()?.activityInfo?.packageName
+        } else {
+            pm.queryIntentActivities(intent, 0).firstOrNull()?.activityInfo?.packageName
+        }
+    }.getOrNull()
+}

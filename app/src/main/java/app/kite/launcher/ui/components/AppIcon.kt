@@ -1,0 +1,184 @@
+package app.kite.launcher.ui.components
+
+import android.content.pm.ShortcutInfo
+import androidx.compose.foundation.Image
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.ui.graphics.graphicsLayer
+import app.kite.launcher.ui.fluid.LocalFluid
+import app.kite.launcher.ui.fluid.LongPressAnchor
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.indication
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.ripple
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.onLongClick
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import app.kite.launcher.AppItem
+import app.kite.launcher.data.AppEntry
+import app.kite.launcher.data.IconStyle
+import app.kite.launcher.kite
+
+@Composable
+fun rememberIconStyle(themed: Boolean): IconStyle {
+    val cs = MaterialTheme.colorScheme
+    val bg = cs.primaryContainer.toArgb()
+    val fg = cs.onPrimaryContainer.toArgb()
+    return remember(themed, bg, fg) { IconStyle(themed, bg, fg) }
+}
+
+@Composable
+fun AppIcon(entry: AppEntry, size: Dp, themed: Boolean, modifier: Modifier = Modifier) {
+    val repo = LocalContext.current.kite.apps
+    val px = with(LocalDensity.current) { size.roundToPx() }
+    val style = rememberIconStyle(themed)
+    val bitmap by produceState(repo.cachedIcon(entry, px, style), entry.key, entry.info, px, style) {
+        value = repo.icon(entry, px, style)
+    }
+    IconImage(bitmap, size, modifier)
+}
+
+@Composable
+fun ShortcutIcon(shortcut: ShortcutInfo, size: Dp, modifier: Modifier = Modifier) {
+    val repo = LocalContext.current.kite.apps
+    val px = with(LocalDensity.current) { size.roundToPx() }
+    val bitmap by produceState<ImageBitmap?>(null, shortcut.id, shortcut.`package`, px) {
+        value = repo.shortcutIcon(shortcut, px)
+    }
+    IconImage(bitmap, size, modifier)
+}
+
+@Composable
+private fun IconImage(bitmap: ImageBitmap?, size: Dp, modifier: Modifier) {
+    Box(modifier.size(size), contentAlignment = Alignment.Center) {
+        if (bitmap != null) {
+            Image(bitmap, contentDescription = null, modifier = Modifier.fillMaxSize())
+        } else {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .padding(size * 0.08f)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),
+            )
+        }
+    }
+}
+
+/**
+ * Icon + label. Tap opens, long-press opens the app menu, long-press-and-move starts a drag
+ * (when [onDragStart] is set). Reports icon bounds so the app can zoom out of its icon.
+ */
+@Composable
+fun AppTile(
+    app: AppItem,
+    iconSize: Dp,
+    themed: Boolean,
+    showLabel: Boolean,
+    onClick: (Rect?) -> Unit,
+    onLongClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    labelShadow: Shadow? = null,
+    dimmed: Boolean = false,
+    suggested: Boolean = false,
+    onDragStart: ((root: Offset, iconSize: Size) -> Unit)? = null,
+    onDrag: (Offset) -> Unit = {},
+    onDragEnd: () -> Unit = {},
+) {
+    val iconCoords = remember { CoordsHolder() }
+    val interaction = remember { MutableInteractionSource() }
+    val badge = LocalBadges.current(app.entry)
+    val iconPx = with(LocalDensity.current) { iconSize.toPx() }
+    val callbacks = ItemGestureCallbacks(
+        onTap = { onClick(iconCoords.boundsInRoot()) },
+        onLongRelease = {
+            LongPressAnchor.last = iconCoords.boundsInRoot()
+            onLongClick()
+        },
+        onDragStart = onDragStart?.let { start -> { root, _ -> start(root, Size(iconPx, iconPx)) } },
+        onDrag = onDrag,
+        onDragEnd = onDragEnd,
+    )
+    Column(
+        modifier
+            // No clip, so notification dots can sit just outside the icon; Fluid design gives feedback with
+            // the squish instead of a grey square.
+            .then(if (LocalFluid.current) Modifier else Modifier.clip(RoundedCornerShape(18.dp)).indication(interaction, ripple()))
+            .itemGestures(callbacks, interaction)
+            .semantics(mergeDescendants = true) {
+                contentDescription = buildString {
+                    append(app.label)
+                    if (suggested) append(", suggested app")
+                    if (badge > 0) append(if (badge == 1) ", 1 notification" else ", $badge notifications")
+                }
+                onClick(label = "Open") { onClick(null); true }
+                onLongClick(label = "App options") { onLongClick(); true }
+            }
+            .padding(vertical = 8.dp, horizontal = 2.dp)
+            .alpha(if (dimmed) 0.45f else 1f),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        val ring = if (suggested) {
+            Modifier.border(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.75f), CircleShape).padding(4.dp)
+        } else {
+            Modifier
+        }
+        // Fluid: icons squish under your finger and spring back.
+        val pressed by interaction.collectIsPressedAsState()
+        val squish by animateFloatAsState(
+            if (pressed && LocalFluid.current) 0.86f else 1f,
+            spring(dampingRatio = 0.42f, stiffness = 650f),
+            label = "squish",
+        )
+        Box(ring.graphicsLayer { scaleX = squish; scaleY = squish }, contentAlignment = Alignment.Center) {
+            AppIcon(app.entry, if (suggested) iconSize - 8.dp else iconSize, themed, Modifier.onGloballyPositioned { iconCoords.value = it })
+            NotificationBadge(badge, iconSize, Modifier.align(Alignment.TopEnd).offset(x = 3.dp, y = (-3).dp))
+        }
+        if (showLabel) {
+            Text(
+                text = app.label,
+                style = MaterialTheme.typography.labelMedium.copy(shadow = labelShadow),
+                color = LocalContentColor.current,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(top = 6.dp, start = 2.dp, end = 2.dp),
+            )
+        }
+    }
+}

@@ -1,0 +1,152 @@
+package app.kite.launcher.data
+
+enum class ItemType { App, Widget, Clock, Glance, Folder, Shortcut, Today }
+
+/** Separates parts inside [HomeItem.ref] for folders and shortcuts (never appears in names, keys or ids). */
+const val REF_SEP = '\u001F'
+
+fun folderRef(name: String, keys: List<String>): String = (listOf(name.replace(REF_SEP, ' ')) + keys).joinToString(REF_SEP.toString())
+
+/** A folder can live in a dock slot too: the slot then holds this marker + the folder's name and apps. */
+const val DOCK_FOLDER = '\u0002'
+fun dockFolderKey(name: String, keys: List<String>): String = DOCK_FOLDER + folderRef(name, keys)
+fun isDockFolder(key: String?): Boolean = key?.firstOrNull() == DOCK_FOLDER
+fun dockFolderName(key: String): String = key.drop(1).substringBefore(REF_SEP).ifBlank { "Folder" }
+fun dockFolderKeys(key: String): List<String> = key.drop(1).split(REF_SEP).drop(1).filter { it.isNotEmpty() }
+
+fun shortcutRef(packageName: String, id: String, userSerial: Long, label: String): String =
+    listOf(packageName, id, userSerial.toString(), label.replace(REF_SEP, ' ').replace('\t', ' ').replace('\n', ' ')).joinToString(REF_SEP.toString())
+
+/** Something placed on a home page, at cell (x, y) spanning w × h cells. */
+data class HomeItem(
+    val id: Long,
+    val type: ItemType,
+    val ref: String, // app key for apps, appWidgetId for widgets
+    val x: Int,
+    val y: Int,
+    val w: Int,
+    val h: Int,
+    val page: Int = 0,
+) {
+    val widgetId: Int get() = ref.toIntOrNull() ?: -1
+
+    // Folder: ref = name, key1, key2, …
+    val folderName: String get() = ref.substringBefore(REF_SEP).ifBlank { "Folder" }
+    val folderKeys: List<String> get() = ref.split(REF_SEP).drop(1).filter { it.isNotEmpty() }
+
+    // Shortcut: ref = package, shortcut id, user serial, label
+    private val shortcutParts: List<String> get() = ref.split(REF_SEP)
+    val shortcutPackage: String get() = shortcutParts.getOrElse(0) { "" }
+    val shortcutId: String get() = shortcutParts.getOrElse(1) { "" }
+    val shortcutUserSerial: Long get() = shortcutParts.getOrNull(2)?.toLongOrNull() ?: 0L
+    val shortcutLabel: String get() = shortcutParts.getOrElse(3) { "" }
+
+    fun overlaps(ox: Int, oy: Int, ow: Int, oh: Int) = x < ox + ow && ox < x + w && y < oy + oh && oy < y + h
+}
+
+/** A spot on a page. */
+data class Spot(val page: Int, val x: Int, val y: Int)
+
+/** The home screen: items across pages, plus dock slots (null = empty, filled by suggestions). */
+data class HomeLayout(
+    val items: List<HomeItem> = emptyList(),
+    val dock: List<String?> = emptyList(),
+) {
+    /** Pages in use (always at least one). */
+    val pageCount: Int get() = (items.maxOfOrNull { it.page } ?: 0) + 1
+
+    fun fits(x: Int, y: Int, w: Int, h: Int, cols: Int, rows: Int, except: Long? = null, page: Int = 0): Boolean {
+        if (x < 0 || y < 0 || w < 1 || h < 1 || x + w > cols || y + h > rows) return false
+        return items.none { it.page == page && it.id != except && it.overlaps(x, y, w, h) }
+    }
+
+    /** The free spot on [page] nearest to (prefX, prefY). */
+    fun nearestSpot(w: Int, h: Int, cols: Int, rows: Int, prefX: Int, prefY: Int, except: Long? = null, page: Int = 0): Pair<Int, Int>? {
+        var best: Pair<Int, Int>? = null
+        var bestDistance = Int.MAX_VALUE
+        for (y in 0..rows - h) for (x in 0..cols - w) {
+            if (!fits(x, y, w, h, cols, rows, except, page)) continue
+            val d = (x - prefX) * (x - prefX) + (y - prefY) * (y - prefY)
+            if (d < bestDistance) {
+                bestDistance = d
+                best = x to y
+            }
+        }
+        return best
+    }
+
+    /** First free spot on one page, reading top-left to bottom-right. */
+    fun firstSpot(w: Int, h: Int, cols: Int, rows: Int, page: Int = 0): Pair<Int, Int>? {
+        for (y in 0..rows - h) for (x in 0..cols - w) if (fits(x, y, w, h, cols, rows, page = page)) return x to y
+        return null
+    }
+
+    /** First free spot on any page — or the top of a brand-new page after the last one, like Pixel. */
+    fun firstSpotAnyPage(w: Int, h: Int, cols: Int, rows: Int): Spot? {
+        for (page in 0..pageCount) {
+            firstSpot(w, h, cols, rows, page)?.let { return Spot(page, it.first, it.second) }
+        }
+        return null
+    }
+
+    /** First free single cell, filling from the bottom row upwards (nearest the dock). */
+    fun bottomSpot(cols: Int, rows: Int, page: Int = 0): Pair<Int, Int>? {
+        for (y in rows - 1 downTo 0) for (x in 0 until cols) if (fits(x, y, 1, 1, cols, rows, page = page)) return x to y
+        return null
+    }
+
+    fun add(type: ItemType, ref: String, x: Int, y: Int, w: Int, h: Int, page: Int = 0): HomeLayout {
+        val id = (items.maxOfOrNull { it.id } ?: 0L) + 1
+        return copy(items = items + HomeItem(id, type, ref, x, y, w, h, page))
+    }
+
+    fun add(type: ItemType, ref: String, spot: Spot, w: Int = 1, h: Int = 1) = add(type, ref, spot.x, spot.y, w, h, spot.page)
+
+    fun update(id: Long, transform: (HomeItem) -> HomeItem) = copy(items = items.map { if (it.id == id) transform(it) else it })
+
+    fun remove(id: Long) = copy(items = items.filterNot { it.id == id })
+
+    /** Drops empty pages in between, so pages stay 0, 1, 2… */
+    fun compactPages(): HomeLayout {
+        val used = items.map { it.page }.distinct().sorted()
+        if (used.isEmpty() || used == used.indices.toList()) return this
+        val map = used.withIndex().associate { (i, p) -> p to i }
+        return copy(items = items.map { it.copy(page = map[it.page] ?: 0) })
+    }
+
+    fun dockSlots(count: Int): List<String?> = List(count) { dock.getOrNull(it)?.takeIf { k -> k.isNotEmpty() } }
+
+    fun withDock(count: Int, slot: Int, key: String?): HomeLayout {
+        val slots = dockSlots(maxOf(count, slot + 1)).toMutableList()
+        slots[slot] = key
+        return copy(dock = slots)
+    }
+
+    fun encodeItems(): String = items.joinToString("\n") {
+        "${it.id}\t${it.type.name}\t${it.ref}\t${it.x}\t${it.y}\t${it.w}\t${it.h}\t${it.page}"
+    }
+
+    fun encodeDock(): String = dock.joinToString("\n") { it.orEmpty() }
+
+    companion object {
+        fun decode(items: String?, dock: String?): HomeLayout {
+            val parsed = items.orEmpty().split('\n').mapNotNull { line ->
+                val p = line.split('\t')
+                if (p.size != 7 && p.size != 8) return@mapNotNull null
+                val type = ItemType.entries.firstOrNull { it.name == p[1] } ?: return@mapNotNull null
+                HomeItem(
+                    id = p[0].toLongOrNull() ?: return@mapNotNull null,
+                    type = type,
+                    ref = p[2],
+                    x = p[3].toIntOrNull() ?: 0,
+                    y = p[4].toIntOrNull() ?: 0,
+                    w = p[5].toIntOrNull() ?: 1,
+                    h = p[6].toIntOrNull() ?: 1,
+                    page = p.getOrNull(7)?.toIntOrNull() ?: 0,
+                )
+            }
+            val slots = if (dock == null) emptyList() else dock.split('\n').map { it.ifEmpty { null } }
+            return HomeLayout(parsed, slots)
+        }
+    }
+}

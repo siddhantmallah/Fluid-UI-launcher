@@ -1,0 +1,179 @@
+package app.kite.launcher.ai
+
+import com.google.mlkit.genai.common.DownloadStatus
+import com.google.mlkit.genai.common.FeatureStatus
+import com.google.mlkit.genai.prompt.Generation
+import com.google.mlkit.genai.prompt.GenerativeModel
+import com.google.mlkit.genai.prompt.TextPart
+import com.google.mlkit.genai.prompt.generateContentRequest
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONObject
+
+/**
+ * Fluid AI: on-device Gemini Nano through Android AICore (ML Kit GenAI Prompt API).
+ * Everything stays on the phone — no account, no key, no network once the model is installed.
+ * Every caller has a rule-based fallback, so Kite works the same on phones without it.
+ */
+object KiteAI {
+    enum class Status(val label: String) {
+        Checking("Checking…"),
+        Unavailable("Not supported on this phone"),
+        Downloadable("Ready to download (~1–2 GB, Wi-Fi)"),
+        Downloading("Downloading…"),
+        Ready("Ready — Gemini Nano, on device"),
+        Off("Off"),
+    }
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val lock = Mutex()
+    private var model: GenerativeModel? = null
+    private val cache = object : LinkedHashMap<String, String>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?) = size > 64
+    }
+
+    private val _status = MutableStateFlow(Status.Checking)
+    val status: StateFlow<Status> = _status.asStateFlow()
+
+    @Volatile var enabled: Boolean = true
+        set(value) {
+            field = value
+            if (!value) _status.value = Status.Off else refresh()
+        }
+
+    val ready: Boolean get() = enabled && _status.value == Status.Ready
+
+    private fun client(): GenerativeModel = model ?: Generation.getClient().also { model = it }
+
+    fun refresh() {
+        if (!enabled) return
+        scope.launch {
+            _status.value = runCatching {
+                val raw = client().checkStatus()
+                android.util.Log.i("KiteAI", "AICore status = $raw")
+                when (raw) {
+                    FeatureStatus.AVAILABLE -> Status.Ready
+                    FeatureStatus.DOWNLOADABLE -> Status.Downloadable
+                    FeatureStatus.DOWNLOADING -> Status.Downloading
+                    else -> Status.Unavailable
+                }
+            }.onFailure { android.util.Log.w("KiteAI", "AICore status check failed", it) }
+                .getOrDefault(Status.Unavailable)
+        }
+    }
+
+    /** Asks AICore to fetch Gemini Nano (only when the user taps Download). */
+    fun download() {
+        scope.launch {
+            _status.value = Status.Downloading
+            runCatching {
+                client().download().collect { s ->
+                    when (s) {
+                        is DownloadStatus.DownloadCompleted -> _status.value = Status.Ready
+                        is DownloadStatus.DownloadFailed -> _status.value = Status.Downloadable
+                        else -> _status.value = Status.Downloading
+                    }
+                }
+            }.onFailure { refresh() }
+        }
+    }
+
+    /** One short generation. Returns null if the model isn't ready, times out, or fails. */
+    suspend fun generate(prompt: String, maxTokens: Int = 80, temperature: Float = 0.3f, timeoutMs: Long = 15_000): String? {
+        if (!ready) return null
+        cache[prompt]?.let { return it }
+        return lock.withLock {
+            withTimeoutOrNull(timeoutMs) {
+                runCatching {
+                    val request = generateContentRequest(TextPart(prompt)) {
+                        this.temperature = temperature
+                        this.maxOutputTokens = maxTokens
+                    }
+                    client().generateContent(request).candidates.firstOrNull()?.text
+                        ?.trim()?.trim('"', '“', '”')?.takeIf { it.isNotBlank() }
+                }.onFailure { android.util.Log.w("KiteAI", "generation failed", it) }.getOrNull()
+            } ?: run { android.util.Log.w("KiteAI", "generation gave nothing (timeout or empty)"); null }
+        }?.also { cache[prompt] = it }
+    }
+
+    // ---- Kite's uses -----------------------------------------------------------------------------
+
+    /** A warm one-sentence briefing from facts only (the model is told not to invent anything). */
+    suspend fun briefing(facts: String): String? = generate(
+        "You are Kite, a warm, thoughtful home-screen companion. The user can already see the time, date and " +
+            "temperature, so do NOT repeat them. Using ONLY the facts below, write one short sentence (max 11 words) " +
+            "that adds something useful: a gentle suggestion, what to look forward to, or how to make the most of " +
+            "the rest of the day (e.g. hot weather -> stay hydrated, rain later -> take an umbrella, free evening -> unwind). " +
+            "No greetings, no emojis, no invented events or names.\n" +
+            "Facts: $facts\nSentence:",
+        maxTokens = 48,
+        temperature = 0.5f,
+    )?.lineSequence()?.firstOrNull()?.take(140)
+
+    /** A one-or-two-word folder name for a set of apps. */
+    suspend fun folderName(labels: List<String>): String? {
+        if (labels.size < 2) return null
+        val name = generate(
+            "Suggest a short folder name (1 or 2 words, Title Case, no quotes, no punctuation) for a phone folder " +
+                "containing these apps: ${labels.joinToString(", ")}.\nFolder name:",
+            maxTokens = 8,
+            temperature = 0.2f,
+        )?.lineSequence()?.firstOrNull()?.replace(Regex("[^\\p{L}\\p{N} &]"), "")?.trim()
+        return name?.takeIf { it.length in 2..20 }
+    }
+
+    /** One line that sums up an app's notifications (who + what), generated on the phone. */
+    suspend fun summarizeNotifications(app: String, lines: List<String>): String? {
+        if (lines.size < 2) return null
+        return generate(
+            "Summarize these notifications from $app in one short sentence (max 16 words). Say who and what; " +
+                "group similar ones. No emojis, no quotes, nothing not in the notifications.\n" +
+                lines.joinToString("\n") { "- " + it.take(160) } + "\nSummary:",
+            maxTokens = 40,
+            temperature = 0.2f,
+        )?.lineSequence()?.firstOrNull()?.take(140)
+    }
+
+    /** A short, direct answer to a question typed into search. */
+    suspend fun answer(question: String): String? = generate(
+        "Answer briefly and accurately in at most 3 sentences. If you are not sure, say so.\nQuestion: $question\nAnswer:",
+        maxTokens = 160,
+        temperature = 0.2f,
+        timeoutMs = 25_000,
+    )
+
+    /** What the user wants Kite to do, from a plain-language request. */
+    data class Intent(val action: String, val value: String, val time: String?)
+
+    suspend fun understand(request: String, appNames: List<String>): Intent? {
+        val raw = generate(
+            "Convert the phone request into one line of JSON with keys action, value, time. action is one of: " +
+                "open_app, alarm, timer, call, navigate, web, settings, none. value is the app name, contact, place, " +
+                "search text or setting. time is HH:MM (24h) for alarms or minutes for timers, else empty.\n" +
+                "Installed apps include: ${appNames.take(40).joinToString(", ")}.\n" +
+                "Request: wake me at 7 am\nJSON: {\"action\":\"alarm\",\"value\":\"\",\"time\":\"07:00\"}\n" +
+                "Request: remind me in 15 minutes\nJSON: {\"action\":\"timer\",\"value\":\"\",\"time\":\"15\"}\n" +
+                "Request: take me to the nearest petrol pump\nJSON: {\"action\":\"navigate\",\"value\":\"petrol pump\",\"time\":\"\"}\n" +
+                "Request: i want to take a photo\nJSON: {\"action\":\"open_app\",\"value\":\"Camera\",\"time\":\"\"}\n" +
+                "Request: turn on bluetooth\nJSON: {\"action\":\"settings\",\"value\":\"bluetooth\",\"time\":\"\"}\n" +
+                "Request: $request\nJSON:",
+            maxTokens = 60,
+            temperature = 0f,
+        ) ?: return null
+        android.util.Log.i("KiteAI", "understand -> $raw")
+        val json = raw.substringAfter('{', "").substringBeforeLast('}', "")
+        if (json.isBlank()) return null
+        return runCatching {
+            val o = JSONObject("{$json}")
+            Intent(o.optString("action", "none"), o.optString("value", ""), o.optString("time").takeIf { it.isNotBlank() })
+        }.getOrNull()?.takeIf { it.action != "none" }
+    }
+}
