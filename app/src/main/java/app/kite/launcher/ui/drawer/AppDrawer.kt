@@ -279,7 +279,7 @@ fun AppDrawer(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .padding(bottom = pillBottom)
-                        .fillMaxWidth(0.74f)
+                        .fillMaxWidth(0.6f)
                         .graphicsLayer {
                             // Slide down and shrink away like a drop sinking; spring back up.
                             val p = pillProgress
@@ -348,7 +348,7 @@ private fun DrawerSearchField(
         shadowElevation = if (floating) 14.dp else 0.dp,
         modifier = modifier
             .then(if (floating) Modifier else Modifier.fillMaxWidth())
-            .height(if (floating) 46.dp else 48.dp)
+            .height(if (floating) 42.dp else 48.dp)
             .then(
                 if (floating) {
                     Modifier
@@ -372,9 +372,13 @@ private fun DrawerSearchField(
                 },
             ),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 18.dp, end = 4.dp)) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = if (floating && query.isEmpty()) Arrangement.Center else Arrangement.Start,
+            modifier = Modifier.fillMaxWidth().padding(start = if (floating) 14.dp else 18.dp, end = 4.dp),
+        ) {
             Icon(Icons.Rounded.Search, contentDescription = null, tint = cs.onSurfaceVariant)
-            Box(Modifier.weight(1f).padding(start = 12.dp)) {
+            Box(if (floating && query.isEmpty()) Modifier.padding(start = 8.dp) else Modifier.weight(1f).padding(start = 12.dp)) {
                 if (query.isEmpty()) {
                     Text("Search apps", style = if (floating) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodyLarge, color = cs.onSurfaceVariant)
                 }
@@ -386,14 +390,13 @@ private fun DrawerSearchField(
                     cursorBrush = SolidColor(cs.primary),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
                     keyboardActions = KeyboardActions(onGo = { onGo() }),
-                    modifier = Modifier
-                        .fillMaxWidth()
+                    modifier = (if (floating && query.isEmpty()) Modifier.width(96.dp) else Modifier.fillMaxWidth())
                         .onFocusChanged { onFocusChange(it.isFocused) },
                 )
             }
             if (query.isNotEmpty()) {
                 IconButton(onClick = { onQueryChange("") }) { Icon(Icons.Rounded.Close, contentDescription = "Clear") }
-            } else {
+            } else if (!floating) {
                 Spacer(Modifier.width(12.dp))
             }
         }

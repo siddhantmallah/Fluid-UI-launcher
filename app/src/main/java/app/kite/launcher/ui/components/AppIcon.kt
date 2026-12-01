@@ -54,12 +54,16 @@ import app.kite.launcher.data.AppEntry
 import app.kite.launcher.data.IconStyle
 import app.kite.launcher.kite
 
+/** The chosen icon pack's package ("" = the apps' own icons). */
+val LocalIconPack = androidx.compose.runtime.staticCompositionLocalOf { "" }
+
 @Composable
 fun rememberIconStyle(themed: Boolean): IconStyle {
     val cs = MaterialTheme.colorScheme
     val bg = cs.primaryContainer.toArgb()
     val fg = cs.onPrimaryContainer.toArgb()
-    return remember(themed, bg, fg) { IconStyle(themed, bg, fg) }
+    val pack = LocalIconPack.current
+    return remember(themed, bg, fg, pack) { IconStyle(themed, bg, fg, pack) }
 }
 
 @Composable

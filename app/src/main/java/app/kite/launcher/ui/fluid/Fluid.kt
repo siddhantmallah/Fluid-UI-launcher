@@ -67,7 +67,10 @@ fun Modifier.liquidGlass(shape: Shape, tint: Color = Color.White, fill: Float = 
             drawRect(
                 Brush.radialGradient(
                     listOf(Color.White.copy(alpha = 0.28f * rim), Color.Transparent),
-                    center = Offset(size.width * 0.18f, size.height * 0.05f),
+                    center = Offset(
+                        size.width * (0.18f + 0.3f * FluidSensors.tilt.x),
+                        size.height * (0.05f + 0.35f * FluidSensors.tilt.y),
+                    ),
                     radius = size.maxDimension * 0.55f,
                 ),
             )

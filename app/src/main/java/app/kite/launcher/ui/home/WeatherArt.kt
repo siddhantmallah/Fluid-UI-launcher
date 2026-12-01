@@ -249,6 +249,7 @@ fun SkyBackdrop(now: Long, weather: Weather?, live: LiveTime, modifier: Modifier
         val t = live.seconds
         val w = size.width
         val h = size.height
+        val tilt = app.kite.launcher.ui.fluid.FluidSensors.tilt
         drawRect(Brush.linearGradient(colors, Offset(0f, 0f), Offset(w * 0.4f, h)))
 
         // A slow aurora-like glow keeps the card from feeling flat.
@@ -259,7 +260,7 @@ fun SkyBackdrop(now: Long, weather: Weather?, live: LiveTime, modifier: Modifier
         if (phase == DayPhase.Night) {
             stars.forEach { (sx, sy, ph) ->
                 val a = 0.25f + 0.6f * abs(sin(t * 1.4f + ph))
-                drawCircle(Color.White.copy(alpha = a), radius = 1.6f + (ph % 1f) * 1.4f, center = Offset(sx * w, sy * h * 0.7f))
+                drawCircle(Color.White.copy(alpha = a), radius = 1.6f + (ph % 1f) * 1.4f, center = Offset(sx * w + tilt.x * w * 0.03f * (1f + ph), sy * h * 0.7f + tilt.y * h * 0.03f))
             }
         }
         // The sun on its daily arc (or the moon at night), drawn as a soft glow behind the text.
@@ -275,8 +276,8 @@ fun SkyBackdrop(now: Long, weather: Weather?, live: LiveTime, modifier: Modifier
                 }
             }
             drawPath(path, Color.White.copy(alpha = 0.18f), style = Stroke(width = 2f, pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(6f, 10f))))
-            val sx = w * (0.08f + 0.84f * p)
-            val sy = arcY - h * 0.62f * sin(PI.toFloat() * p)
+            val sx = w * (0.08f + 0.84f * p) + tilt.x * w * 0.06f
+            val sy = arcY - h * 0.62f * sin(PI.toFloat() * p) + tilt.y * h * 0.06f
             // A soft glow only — a hard disc would sit on top of the text.
             val pulse = 1f + 0.08f * sin(t * 1.8f)
             drawCircle(Brush.radialGradient(listOf(Color(0xFFFFE7A6).copy(alpha = 0.5f), SunYellow.copy(alpha = 0.18f), Color.Transparent), Offset(sx, sy), h * 0.5f * pulse), radius = h * 0.5f * pulse, center = Offset(sx, sy))

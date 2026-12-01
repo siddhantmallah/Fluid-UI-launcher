@@ -1,5 +1,7 @@
 package app.kite.launcher.ui
 
+import app.kite.launcher.ui.fluid.FluidSensors
+import app.kite.launcher.ui.fluid.FluidSensorEffect
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import app.kite.launcher.ui.update.WhatsNewSheet
 import app.kite.launcher.ui.update.UpdateSheet
@@ -272,6 +274,12 @@ private fun LauncherContent(vm: LauncherViewModel, onAddWidget: (AppWidgetProvid
     val drawerGroups by vm.drawerGroups.collectAsStateWithLifecycle()
     val fluid = settings.fluidDesign
 
+    // ---- Sensors: tilt parallax, sunlight-readable glass, shake to undo ----
+    FluidSensorEffect(enabled = fluid && settings.motionSensors, onShake = {
+        haptics.performHapticFeedback(HapticFeedbackType.Confirm)
+        vm.undoLast()
+    })
+
     // ---- Updates: quiet check from GitHub Releases (at most twice a day), "What's new" after updating ----
     LifecycleResumeEffect(Unit) {
         val job = scope.launch { Updater.maybeAutoCheck(context) }
@@ -340,7 +348,11 @@ private fun LauncherContent(vm: LauncherViewModel, onAddWidget: (AppWidgetProvid
         }.distinctUntilChanged().collect { radius -> runCatching { w.setBackgroundBlurRadius(radius) } }
     }
     // Panels are see-through glass when the wallpaper can be blurred, solid otherwise (e.g. battery saver).
-    val panelAlpha = if (fluid && (blurOk || (drawsOwnWallpaper && Build.VERSION.SDK_INT >= 31))) 0.62f else 0.97f
+    val panelAlpha = when {
+        fluid && FluidSensors.bright -> 0.9f // direct sunlight: more solid glass, still readable
+        fluid && (blurOk || (drawsOwnWallpaper && Build.VERSION.SDK_INT >= 31)) -> 0.62f
+        else -> 0.97f
+    }
 
     // Pixel keeps the home screen in portrait unless you allow rotation (big screens always rotate).
     val smallestWidth = LocalConfiguration.current.smallestScreenWidthDp
@@ -460,6 +472,13 @@ private fun LauncherContent(vm: LauncherViewModel, onAddWidget: (AppWidgetProvid
                 resizingId = null
                 menu = MenuTarget(app, MenuSource.Workspace(item), LongPressAnchor.last)
             }
+            override fun setSearchBarStyle(style: app.kite.launcher.data.SearchBarStyle) {
+                vm.putSetting(app.kite.launcher.data.Keys.searchBarStyle, style.name)
+            }
+            override fun hideSearchBar() {
+                vm.putSetting(app.kite.launcher.data.Keys.showSearchBar, false)
+                SystemActions.toast(context, "Search bar removed — bring it back in Settings")
+            }
             override fun openDockFolder(slot: Int, bounds: Rect?) {
                 folderOrigin = bounds
                 resizingId = null
@@ -508,6 +527,7 @@ private fun LauncherContent(vm: LauncherViewModel, onAddWidget: (AppWidgetProvid
                 val payload = drag.payload ?: return
                 val hover = drag.hover?.takeIf { it.cell == target }
                 drag.settle = releaseAnimation(payload, target, hover)
+                if (target == DropTarget.Remove || target == DropTarget.Uninstall) haptics.performHapticFeedback(HapticFeedbackType.Reject)
                 drag.end()
                 vm.drop(payload, target, hover?.toPlan())
             }
@@ -556,6 +576,7 @@ private fun LauncherContent(vm: LauncherViewModel, onAddWidget: (AppWidgetProvid
                     1f + 0.07f * maxOf(drawer.progress, searchReveal.value.coerceIn(0f, 1f)) +
                         0.12f * (1f - unfurl.value).coerceAtLeast(0f)
                 },
+                tilt = { if (fluid && settings.motionSensors) FluidSensors.tilt else Offset.Zero },
                 blur = {
                     val overlay = if (menu != null || openFolderId != null || openGroupId != null) 0.6f else 0f
                     if (!fluid) 0f else maxOf(drawer.progress, searchReveal.value.coerceIn(0f, 1f), overlay)
@@ -988,9 +1009,28 @@ private fun DragGhost(drag: DragState, settings: Settings, geometry: HomeGeometr
 
     // Release: fly from where it was to where it lands, with a little overshoot.
     val release = remember(settle?.id) { Animatable(0f) }
+    val burst = remember(settle?.id) { Animatable(0f) }
+    if (!dragging && settle != null && settle.endScale == 0f) {
+        val uninstall = settle.to == geometry.uninstallZone.center
+        app.kite.launcher.ui.home.DropletBurst(
+            settle.to,
+            if (uninstall) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+            { burst.value },
+            Modifier.fillMaxSize(),
+        )
+    }
     LaunchedEffect(settle?.id) {
         val s = settle ?: return@LaunchedEffect
-        release.animateTo(1f, spring(dampingRatio = 0.68f, stiffness = 360f))
+        // Removed / uninstalled: the icon bursts into droplets as it shrinks away.
+        kotlinx.coroutines.coroutineScope {
+            if (s.endScale == 0f) {
+                launch {
+                    kotlinx.coroutines.delay(120)
+                    burst.animateTo(1f, androidx.compose.animation.core.tween(800, easing = androidx.compose.animation.core.LinearEasing))
+                }
+            }
+            release.animateTo(1f, spring(dampingRatio = 0.68f, stiffness = 360f))
+        }
         if (drag.settle?.id == s.id) drag.settle = null
     }
     if (!dragging && settle != null) {

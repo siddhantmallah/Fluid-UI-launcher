@@ -3,6 +3,16 @@
 Newest first. Each "## version — date" section is shown in Kite's "What's new" after updating, and is
 used as the GitHub release notes by scripts/release.ps1.
 
+## 1.2.0 — 2026-12-01
+- Search bar styles: long-press the home search bar to pick Glass, Solid, Outline, Rainbow or Compact — or remove it (bring it back in Settings).
+- Icon packs: use any icon pack made for Nova, Lawnchair and most other launchers (Settings → Icon pack).
+- Smarter Tidy up: every app goes into its category folder, even apps sitting in other folders; leftover one-app folders turn back into apps.
+- Motion effects: tilt the phone and the wallpaper, glass highlights, Today sun and page dots move with it; shake to undo; glass turns more solid in bright sunlight.
+- Removing an icon bursts it into droplets, and uninstalled apps dissolve off the home screen.
+- Neater long-press menu: shortcuts get a small "+" bubble to add them to home.
+- The app drawer's search pill is smaller and centred.
+- Fixes: drawer group titles are no longer cut off (e.g. "Games"), and game launchers like Gaming Hub aren't counted as games.
+
 ## 1.1.2 — 2026-12-01
 - "What's new" now reliably appears after an update, and stays until you close it.
 

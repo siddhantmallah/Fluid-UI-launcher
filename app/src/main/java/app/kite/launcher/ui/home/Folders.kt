@@ -397,7 +397,9 @@ fun FolderPopup(
                         cursorBrush = SolidColor(cs.primary),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                         keyboardActions = KeyboardActions(onDone = { focus.clearFocus() }),
-                        modifier = Modifier.width(IntrinsicTextWidth(name, onRename != null)),
+                        modifier = Modifier.width(
+                            IntrinsicTextWidth(name, onRename != null, MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Medium)),
+                        ),
                     )
                     if (onRename != null) {
                         Icon(Icons.Outlined.Edit, contentDescription = "Rename", tint = cs.onSurfaceVariant, modifier = Modifier.padding(start = 6.dp).size(16.dp))
@@ -465,11 +467,17 @@ fun FolderPopup(
     }
 }
 
-/** Sizes the title field to its text so the pencil sits right after the name. */
+/**
+ * Sizes the title field to its text so the pencil sits right after the name — measured in the real style
+ * (honouring the phone's font size), so titles are never cut off.
+ */
 @Composable
-private fun IntrinsicTextWidth(text: String, editable: Boolean): Dp {
-    val chars = text.length.coerceIn(3, 20)
-    return (chars * 13).dp + if (editable) 8.dp else 0.dp
+private fun IntrinsicTextWidth(text: String, editable: Boolean, style: androidx.compose.ui.text.TextStyle): Dp {
+    val measurer = androidx.compose.ui.text.rememberTextMeasurer()
+    val density = LocalDensity.current
+    val shown = text.ifEmpty { "Folder" }
+    val px = remember(shown, style, density) { measurer.measure(shown, style, maxLines = 1).size.width }
+    return with(density) { px.toDp() } + (if (editable) 12.dp else 4.dp)
 }
 
 /** Pick apps to add to a folder or group. */

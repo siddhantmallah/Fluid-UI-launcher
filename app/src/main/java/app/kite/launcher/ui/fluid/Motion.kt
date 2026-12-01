@@ -52,7 +52,7 @@ fun Offset.round() = IntOffset(x.toInt(), y.toInt())
  * recompose, and nothing is re-uploaded or re-blurred per frame — only layer transforms change.
  */
 @Composable
-fun KiteWallpaper(image: app.kite.launcher.data.WallpaperStore.Image, pan: () -> Float, zoom: () -> Float, blur: () -> Float, modifier: Modifier = Modifier) {
+fun KiteWallpaper(image: app.kite.launcher.data.WallpaperStore.Image, pan: () -> Float, zoom: () -> Float, blur: () -> Float, modifier: Modifier = Modifier, tilt: () -> Offset = { Offset.Zero }) {
     val density = LocalDensity.current
     BoxWithConstraints(modifier.fillMaxSize().clipToBounds()) {
         val screenW = constraints.maxWidth.toFloat()
@@ -67,9 +67,11 @@ fun KiteWallpaper(image: app.kite.launcher.data.WallpaperStore.Image, pan: () ->
         val hDp = with(density) { drawH.toDp() }
         val transform: androidx.compose.ui.graphics.GraphicsLayerScope.() -> Unit = {
             val p = pan().coerceIn(0f, 1f)
-            val z = zoom()
-            translationX = -spare * p
-            translationY = (screenH - drawH) / 2f
+            val tl = tilt()
+            // A little extra zoom gives the tilt room to move without showing an edge.
+            val z = zoom() * (if (tl != Offset.Zero) 1.05f else 1f)
+            translationX = -spare * p - tl.x * screenW * 0.025f
+            translationY = (screenH - drawH) / 2f - tl.y * screenH * 0.02f
             transformOrigin = TransformOrigin(((spare * p) + screenW / 2f) / drawW, 0.5f)
             scaleX = z
             scaleY = z

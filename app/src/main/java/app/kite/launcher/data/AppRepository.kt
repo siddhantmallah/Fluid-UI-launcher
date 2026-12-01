@@ -60,7 +60,7 @@ data class AppEntry(
 data class Profile(val user: UserHandle, val kind: ProfileKind, val quiet: Boolean)
 
 /** Colours for Material You themed icons (Android 13+). */
-data class IconStyle(val themed: Boolean, val background: Int, val foreground: Int)
+data class IconStyle(val themed: Boolean, val background: Int, val foreground: Int, val pack: String = "")
 
 /**
  * Talks to [LauncherApps] — the platform API every launcher uses — so work profiles,
@@ -310,12 +310,14 @@ class AppRepository(private val context: Context) {
     }
 
     private fun iconKey(app: AppEntry, sizePx: Int, style: IconStyle) =
-        "${app.key}|$sizePx|${if (style.themed) "${style.background}:${style.foreground}" else "n"}"
+        "${app.key}|$sizePx|${if (style.themed) "${style.background}:${style.foreground}" else "n"}|${style.pack}"
 
     private fun renderIcon(app: AppEntry, sizePx: Int, style: IconStyle): ImageBitmap {
         val density = context.resources.displayMetrics.densityDpi
-        var drawable: Drawable = runCatching { app.info.getIcon(density) }.getOrNull() ?: pm.defaultActivityIcon
-        if (style.themed && Build.VERSION.SDK_INT >= 33) drawable = themed(drawable, style) ?: drawable
+        // An icon pack's version wins; apps it doesn't cover keep their own (themed) icon.
+        val packed = if (style.pack.isNotEmpty()) IconPacks.drawableFor(context, style.pack, app.component, density) else null
+        var drawable: Drawable = packed ?: runCatching { app.info.getIcon(density) }.getOrNull() ?: pm.defaultActivityIcon
+        if (packed == null && style.themed && Build.VERSION.SDK_INT >= 33) drawable = themed(drawable, style) ?: drawable
         if (app.user != Process.myUserHandle()) drawable = pm.getUserBadgedIcon(drawable, app.user)
         return drawable.toBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888).asImageBitmap()
     }

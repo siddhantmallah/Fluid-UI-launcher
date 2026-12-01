@@ -1,5 +1,7 @@
 package app.kite.launcher.ui.fluid
 
+import androidx.compose.foundation.border
+import androidx.compose.material.icons.rounded.Add
 import app.kite.launcher.ai.KiteAI
 import androidx.compose.material.icons.outlined.AutoAwesome
 import android.content.pm.ShortcutInfo
@@ -340,13 +342,17 @@ private fun ShortcutPill(sc: ShortcutInfo, tint: Color, onOpen: () -> Unit, onPi
                 .weight(1f)
                 .padding(start = 14.dp),
         )
+        // A small glass "+" bubble: pin this shortcut to the home screen.
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
-                .size(42.dp)
+                .padding(end = 6.dp)
+                .size(30.dp)
                 .clip(CircleShape)
-                .clickable(onClick = onPin),
-        ) { Icon(Icons.AutoMirrored.Outlined.AddToHomeScreen, contentDescription = "Add shortcut to home screen", tint = tint.copy(alpha = 0.75f), modifier = Modifier.size(20.dp)) }
+                .background(tint.copy(alpha = 0.08f))
+                .border(1.dp, tint.copy(alpha = 0.14f), CircleShape)
+                .clickable(onClickLabel = "Add to home screen", onClick = onPin),
+        ) { Icon(Icons.Rounded.Add, contentDescription = "Add shortcut to home screen", tint = tint.copy(alpha = 0.8f), modifier = Modifier.size(16.dp)) }
     }
 }
 

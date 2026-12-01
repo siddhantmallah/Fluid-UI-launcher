@@ -1,5 +1,7 @@
 package app.kite.launcher.ui.home
 
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableStateListOf
 import android.view.ViewGroup
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -79,6 +81,8 @@ interface HomeActions {
     fun appMenu(app: AppItem, item: HomeItem)
     fun openFolder(item: HomeItem, bounds: Rect?)
     fun openDockFolder(slot: Int, bounds: Rect?)
+    fun setSearchBarStyle(style: app.kite.launcher.data.SearchBarStyle)
+    fun hideSearchBar()
     fun launchShortcut(item: HomeItem, bounds: Rect?)
     fun dockMenu(slot: Int, app: AppItem, suggested: Boolean)
     fun startResize(item: HomeItem)
@@ -132,6 +136,23 @@ fun Workspace(
         val cellWpx = with(density) { cellW.toPx() }
         val cellHpx = with(density) { cellH.toPx() }
         val unfurl = LocalUnfurl.current
+
+        // Uninstalled apps dissolve into droplets instead of just vanishing.
+        val context = LocalContext.current
+        val vanishing = remember { mutableStateListOf<Vanish>() }
+        val previous = remember { mutableStateOf(items) }
+        LaunchedEffect(items) {
+            val now = items.map { it.item.id }.toSet()
+            previous.value.filter { it.item.id !in now && it.item.type == ItemType.App }.forEach { gone ->
+                val pkg = gone.app?.entry?.packageName ?: return@forEach
+                val installed = runCatching { context.packageManager.getPackageInfo(pkg, 0) }.isSuccess
+                if (!installed) {
+                    val it = gone.item
+                    vanishing += Vanish(it.page, Offset((it.x + it.w / 2f) * cellWpx, (it.y + it.h / 2f) * cellHpx - with(density) { 10.dp.toPx() }))
+                }
+            }
+            previous.value = items
+        }
 
         // Swipe between pages (dragging flips pages from the screen edges instead).
         HorizontalPager(
@@ -232,6 +253,16 @@ fun Workspace(
         }
 
             if (page == pager.currentPage) DropPreview(drag, geometry, cellW, cellH, textColor, settings.iconSize.dp.dp)
+            vanishing.filter { it.page == page }.forEach { v ->
+                key(v.id) {
+                    val burst = remember { androidx.compose.animation.core.Animatable(0f) }
+                    LaunchedEffect(Unit) {
+                        burst.animateTo(1f, androidx.compose.animation.core.tween(700))
+                        vanishing.remove(v)
+                    }
+                    DropletBurst(v.center, MaterialTheme.colorScheme.error, { burst.value }, Modifier.fillMaxSize())
+                }
+            }
 
             resizingId?.let { id ->
             val placed = pageItems.firstOrNull { it.item.id == id } ?: return@let
@@ -266,6 +297,30 @@ fun Workspace(
             )
             }
           }
+        }
+    }
+}
+
+class Vanish(val page: Int, val center: Offset, val id: Long = System.nanoTime())
+
+/** A little splash of droplets that flies out and fades — for removed and uninstalled icons. */
+@Composable
+fun DropletBurst(center: Offset, color: Color, progress: () -> Float, modifier: Modifier = Modifier) {
+    val density = LocalDensity.current
+    val reach = with(density) { 64.dp.toPx() }
+    val fall = with(density) { 40.dp.toPx() }
+    val size = with(density) { 11.dp.toPx() }
+    androidx.compose.foundation.Canvas(modifier) {
+        val p = progress().coerceIn(0f, 1f)
+        if (p <= 0f || p >= 1f) return@Canvas
+        val ease = 1f - (1f - p) * (1f - p)
+        for (i in 0 until 18) {
+            val a = (i / 18f) * 6.2832f + (i % 3) * 0.21f
+            val r = reach * (0.55f + 0.45f * ((i * 37) % 10) / 10f)
+            val pos = Offset(center.x + kotlin.math.cos(a) * r * ease, center.y + kotlin.math.sin(a) * r * ease + fall * p * p)
+            val rad = size * (0.5f + 0.5f * ((i * 53) % 7) / 7f) * (1f - p)
+            drawCircle(color.copy(alpha = (1f - p) * 0.95f), radius = rad, center = pos)
+            drawCircle(Color.White.copy(alpha = (1f - p) * 0.5f), radius = rad * 0.4f, center = pos - Offset(rad * 0.3f, rad * 0.3f))
         }
     }
 }

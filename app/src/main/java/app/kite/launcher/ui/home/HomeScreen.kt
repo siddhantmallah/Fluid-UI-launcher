@@ -1,5 +1,18 @@
 package app.kite.launcher.ui.home
 
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.material3.Text
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.foundation.border
+import androidx.compose.foundation.combinedClickable
+import app.kite.launcher.data.SearchBarStyle
 import androidx.compose.ui.unit.Dp
 import app.kite.launcher.ui.fluid.gooSupported
 import androidx.compose.foundation.Image
@@ -118,12 +131,28 @@ fun HomeScreen(
                 PageIndicator(pager, fg)
                 Dock(dock, settings, geometry, drag, actions)
                 if (settings.showSearchBar) {
-                    PixelSearchBar(
-                        onSearch = actions::openSearch,
-                        onVoice = actions::voiceSearch,
-                        onLens = if (actions.hasLens) actions::lens else null,
-                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 12.dp),
-                    )
+                    var barMenu by remember { mutableStateOf(false) }
+                    Box {
+                        PixelSearchBar(
+                            onSearch = actions::openSearch,
+                            onVoice = actions::voiceSearch,
+                            onLens = if (actions.hasLens) actions::lens else null,
+                            style = settings.searchBarStyle,
+                            onLongPress = { barMenu = true },
+                            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 12.dp),
+                        )
+                        if (barMenu) {
+                            SearchBarMenu(
+                                current = settings.searchBarStyle,
+                                onStyle = { actions.setSearchBarStyle(it) },
+                                onRemove = {
+                                    barMenu = false
+                                    actions.hideSearchBar()
+                                },
+                                onDismiss = { barMenu = false },
+                            )
+                        }
+                    }
                 } else {
                     Spacer(Modifier.height(12.dp))
                 }
@@ -191,45 +220,124 @@ private fun DockHover(drag: DragState, geometry: HomeGeometry, slot: Int, iconDp
     )
 }
 
-/** Pixel-style search pill: your search app's icon on the left, voice and Lens on the right. */
+/**
+ * The home search bar, in the style you pick (long-press it): Glass, Solid, Outline, Rainbow (Google colours
+ * flowing round the rim) or Compact (a small centred pill). Your search app's icon on the left, voice and
+ * Lens on the right.
+ */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-fun PixelSearchBar(onSearch: () -> Unit, onVoice: () -> Unit, onLens: (() -> Unit)?, modifier: Modifier = Modifier) {
+fun PixelSearchBar(
+    onSearch: () -> Unit,
+    onVoice: () -> Unit,
+    onLens: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+    style: SearchBarStyle = SearchBarStyle.Glass,
+    onLongPress: (() -> Unit)? = null,
+) {
     val context = LocalContext.current
     val iconPx = with(LocalDensity.current) { 28.dp.roundToPx() }
     val searchIcon by produceState<ImageBitmap?>(null) {
         value = withContext(Dispatchers.IO) { SystemActions.searchAppIcon(context, iconPx) }
     }
     val cs = MaterialTheme.colorScheme
-    val fluid = LocalFluid.current
-    // Fluid: a liquid-glass pill floating over the wallpaper instead of a solid bar.
-    Surface(
-        onClick = onSearch,
-        shape = CircleShape,
-        color = if (fluid) Color.Transparent else cs.surfaceContainerHigh,
-        contentColor = if (fluid) LocalContentColor.current else cs.onSurfaceVariant,
-        shadowElevation = if (fluid) 0.dp else 1.dp,
-        modifier = modifier
-            .fillMaxWidth()
-            .height(58.dp)
-            .then(if (fluid) Modifier.liquidGlass(CircleShape, fill = 0.22f, rim = 0.6f) else Modifier),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 16.dp, end = 6.dp)) {
+    val onWallpaper = LocalContentColor.current
+    val compact = style == SearchBarStyle.Compact
+    val shape = CircleShape
+    val tint = when (style) {
+        SearchBarStyle.Solid -> cs.primary
+        else -> onWallpaper
+    }
+    val look = when (style) {
+        SearchBarStyle.Glass, SearchBarStyle.Compact -> Modifier.liquidGlass(shape, fill = 0.22f, rim = 0.6f)
+        SearchBarStyle.Solid -> Modifier.shadow(6.dp, shape).clip(shape).background(cs.surfaceContainerHigh)
+        SearchBarStyle.Outline -> Modifier.clip(shape).border(1.5.dp, onWallpaper.copy(alpha = 0.7f), shape)
+        SearchBarStyle.Rainbow -> Modifier
+            .liquidGlass(shape, fill = 0.16f, rim = 0f)
+            .border(2.dp, Brush.sweepGradient(listOf(Color(0xFF4285F4), Color(0xFFEA4335), Color(0xFFFBBC05), Color(0xFF34A853), Color(0xFF4285F4))), shape)
+    }
+    Box(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .then(if (compact) Modifier.fillMaxWidth(0.5f) else Modifier.fillMaxWidth())
+                .height(if (compact) 46.dp else if (style == SearchBarStyle.Outline) 52.dp else 58.dp)
+                .then(look)
+                .combinedClickable(onClick = onSearch, onLongClick = onLongPress, onLongClickLabel = "Search bar style")
+                .padding(start = if (compact) 12.dp else 16.dp, end = 6.dp),
+        ) {
             val icon = searchIcon
             if (icon != null) {
-                Image(icon, contentDescription = "Search", modifier = Modifier.size(28.dp))
+                Image(icon, contentDescription = "Search", modifier = Modifier.size(if (compact) 24.dp else 28.dp))
             } else {
                 Icon(Icons.Rounded.Search, contentDescription = "Search", tint = cs.primary, modifier = Modifier.size(26.dp))
             }
             Spacer(Modifier.weight(1f))
-            val iconTint = if (fluid) LocalContentColor.current else cs.primary
             IconButton(onClick = onVoice) {
-                Icon(Icons.Rounded.Mic, contentDescription = "Voice search", tint = iconTint)
+                Icon(Icons.Rounded.Mic, contentDescription = "Voice search", tint = tint)
             }
-            if (onLens != null) {
+            if (onLens != null && !compact) {
                 IconButton(onClick = onLens) {
-                    Icon(Icons.Outlined.CenterFocusWeak, contentDescription = "Search with your camera", tint = iconTint)
+                    Icon(Icons.Outlined.CenterFocusWeak, contentDescription = "Search with your camera", tint = tint)
                 }
             }
+        }
+    }
+}
+
+/** Long-press menu for the search bar: pick a style, or take the bar off the home screen. */
+@Composable
+private fun SearchBarMenu(current: SearchBarStyle, onStyle: (SearchBarStyle) -> Unit, onRemove: () -> Unit, onDismiss: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    androidx.compose.ui.window.Popup(
+        alignment = Alignment.BottomCenter,
+        offset = androidx.compose.ui.unit.IntOffset(0, with(LocalDensity.current) { (-84).dp.roundToPx() }),
+        onDismissRequest = onDismiss,
+        properties = androidx.compose.ui.window.PopupProperties(focusable = true),
+    ) {
+        Column(
+            Modifier
+                .padding(horizontal = 16.dp)
+                .shadow(16.dp, RoundedCornerShape(28.dp))
+                .clip(RoundedCornerShape(28.dp))
+                .background(cs.surfaceContainerHigh)
+                .padding(16.dp),
+        ) {
+            Text("Search bar style", style = MaterialTheme.typography.titleSmall, color = cs.onSurface)
+            Row(Modifier.padding(top = 10.dp).horizontalScroll(androidx.compose.foundation.rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SearchBarStyle.entries.forEach { st ->
+                    val selected = st == current
+                    Text(
+                        st.label,
+                        style = MaterialTheme.typography.labelLarge,
+                        maxLines = 1,
+                        softWrap = false,
+                        color = if (selected) cs.onPrimary else cs.onSurface,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(if (selected) cs.primary else cs.surfaceContainerHighest)
+                            .clickable { onStyle(st) }
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                    )
+                }
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .padding(top = 12.dp)
+                    .clip(CircleShape)
+                    .clickable(onClick = onRemove)
+                    .padding(horizontal = 8.dp, vertical = 8.dp),
+            ) {
+                Icon(Icons.Rounded.Close, contentDescription = null, tint = cs.error, modifier = Modifier.size(18.dp))
+                Text("Remove from home screen", style = MaterialTheme.typography.bodyMedium, color = cs.error, modifier = Modifier.padding(start = 8.dp))
+            }
+            Text(
+                "Bring it back in Settings → Home screen → Search bar",
+                style = MaterialTheme.typography.labelSmall,
+                color = cs.onSurfaceVariant,
+                modifier = Modifier.padding(start = 8.dp),
+            )
         }
     }
 }
@@ -349,7 +457,7 @@ private fun GooeyDots(pager: PagerState, color: Color) {
         val frac = position - kotlin.math.floor(position)
         // The drop stretches mid-swipe (a pill) and rounds up when it lands.
         val stretch = 1f + 1.6f * (1f - kotlin.math.abs(frac - 0.5f) * 2f).coerceIn(0f, 1f)
-        val cx = startX + gap * position
+        val cx = startX + gap * position + app.kite.launcher.ui.fluid.FluidSensors.tilt.x * dot * 0.8f
         val w = dot * 1.5f * stretch
         val h = dot * 1.5f / kotlin.math.sqrt(stretch)
         drawRoundRect(

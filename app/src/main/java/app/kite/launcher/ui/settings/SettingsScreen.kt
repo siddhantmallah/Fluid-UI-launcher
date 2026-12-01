@@ -1,5 +1,8 @@
 package app.kite.launcher.ui.settings
 
+import androidx.compose.ui.draw.clip
+import app.kite.launcher.data.IconPacks
+import app.kite.launcher.data.SearchBarStyle
 import androidx.compose.material.icons.outlined.NewReleases
 import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material.icons.outlined.SystemUpdate
@@ -200,10 +203,81 @@ fun SettingsScreen(settings: Settings, onBack: () -> Unit) {
     var showChangelog by remember { mutableStateOf(false) }
 
     var showEngines by remember { mutableStateOf(false) }
+    var showIconPacks by remember { mutableStateOf(false) }
+    var showBarStyle by remember { mutableStateOf(false) }
     var showHidden by remember { mutableStateOf(false) }
     var showA11y by remember { mutableStateOf(false) }
 
     if (showUpdate) UpdateSheet(onDismiss = { showUpdate = false })
+    if (showBarStyle) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { showBarStyle = false },
+            title = { Text("Search bar style") },
+            text = {
+                Column {
+                    SearchBarStyle.entries.forEach { st ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable {
+                                    put(Keys.searchBarStyle, st.name)
+                                    showBarStyle = false
+                                }
+                                .padding(vertical = 12.dp, horizontal = 8.dp),
+                        ) {
+                            androidx.compose.material3.RadioButton(selected = settings.searchBarStyle == st, onClick = null)
+                            Text(st.label, modifier = Modifier.padding(start = 12.dp))
+                        }
+                    }
+                }
+            },
+            confirmButton = { androidx.compose.material3.TextButton(onClick = { showBarStyle = false }) { Text("Close") } },
+        )
+    }
+    if (showIconPacks) {
+        val packs = remember { IconPacks.installed(context) }
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { showIconPacks = false },
+            title = { Text("Icon pack") },
+            text = {
+                Column {
+                    (listOf(IconPacks.Pack("", "App icons (no pack)")) + packs).forEach { pack ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable {
+                                    IconPacks.clear()
+                                    put(Keys.iconPack, pack.packageName)
+                                    showIconPacks = false
+                                }
+                                .padding(vertical = 12.dp, horizontal = 8.dp),
+                        ) {
+                            androidx.compose.material3.RadioButton(selected = settings.iconPack == pack.packageName, onClick = null)
+                            Text(pack.label, modifier = Modifier.padding(start = 12.dp))
+                        }
+                    }
+                    if (packs.isEmpty()) {
+                        Text(
+                            "Kite works with icon packs made for Nova, Lawnchair and most other launchers.",
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(top = 8.dp),
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = {
+                    showIconPacks = false
+                    SystemActions.start(context, android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("market://search?q=icon%20pack&c=apps")))
+                }) { Text("Get icon packs") }
+            },
+            dismissButton = { androidx.compose.material3.TextButton(onClick = { showIconPacks = false }) { Text("Close") } },
+        )
+    }
     if (showChangelog) {
         val all = remember { Updater.changelog(context) }
         WhatsNewSheet(all, onDismiss = { showChangelog = false }, title = "What's new")
@@ -282,6 +356,14 @@ fun SettingsScreen(settings: Settings, onBack: () -> Unit) {
             item { SectionHeader("Look & feel") }
             item {
                 SwitchRow(
+                    "Motion effects",
+                    "Tilt to move the wallpaper and glass, shake to undo, solid panels in sunlight",
+                    Icons.Outlined.ScreenRotation,
+                    settings.motionSensors,
+                ) { put(Keys.motionSensors, it) }
+            }
+            item {
+                SwitchRow(
                     "Fluid design",
                     "Liquid glass, wallpaper blur, gooey menus and a search that drips from the camera",
                     Icons.Outlined.WaterDrop,
@@ -354,7 +436,17 @@ fun SettingsScreen(settings: Settings, onBack: () -> Unit) {
                 SwitchRow("App names on home screen", null, Icons.AutoMirrored.Outlined.Label, settings.homeLabels) { put(Keys.homeLabels, it) }
             }
             item {
-                SwitchRow("Search bar", "Pixel-style bar with voice and Lens", Icons.Outlined.Search, settings.showSearchBar) { put(Keys.showSearchBar, it) }
+                SwitchRow("Search bar", "Pixel-style bar with voice and Lens · long-press it on home to restyle", Icons.Outlined.Search, settings.showSearchBar) { put(Keys.showSearchBar, it) }
+            }
+            if (settings.showSearchBar) {
+                item {
+                    ClickRow("Search bar style", settings.searchBarStyle.label, Icons.Outlined.Search) { showBarStyle = true }
+                }
+            }
+            item {
+                val packs = remember { IconPacks.installed(context) }
+                val currentPack = packs.firstOrNull { it.packageName == settings.iconPack }?.label ?: "App icons (no pack)"
+                ClickRow("Icon pack", if (packs.isEmpty()) "No icon packs installed — tap to find some" else currentPack, Icons.Outlined.Palette) { showIconPacks = true }
             }
             item {
                 ChoiceRow("Notification dots", Icons.Outlined.NotificationsActive, DotStyle.entries, settings.dotStyle, { it.label }) {

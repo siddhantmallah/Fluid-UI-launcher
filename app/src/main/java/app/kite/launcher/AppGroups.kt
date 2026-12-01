@@ -35,8 +35,12 @@ object AppGroups {
         "Google" to listOf("com.google.android.apps", "com.google.android.youtube", "com.android.chrome"),
     )
 
+    /** Game launchers/boosters that call themselves "game" but aren't games (e.g. Samsung Gaming Hub). */
+    private val gameTools = listOf("com.samsung.android.game.", "com.samsung.android.gametuner", "gamelauncher", "gamebooster", "game.gametools")
+
     fun categoryOf(app: AppItem): String? {
         val pkg = app.entry.packageName.lowercase()
+        if (gameTools.any { pkg.contains(it) }) return null
         val declared = runCatching { app.entry.info.applicationInfo.category }.getOrDefault(ApplicationInfo.CATEGORY_UNDEFINED)
         return byPackage.firstOrNull { (_, needles) -> needles.any { pkg.contains(it.lowercase()) } }?.first ?: byCategory[declared]
     }
@@ -56,12 +60,8 @@ object AppGroups {
     fun generate(apps: List<AppItem>): List<DrawerGroup> {
         val buckets = linkedMapOf<String, MutableList<AppItem>>()
         for (app in apps) {
-            val pkg = app.entry.packageName.lowercase()
-            val declared = runCatching { app.entry.info.applicationInfo.category }.getOrDefault(ApplicationInfo.CATEGORY_UNDEFINED)
-            // Well-known packages first (apps often declare a misleading category), then the declared one.
-            val name = byPackage.firstOrNull { (_, needles) -> needles.any { pkg.contains(it.lowercase()) } }?.first
-                ?: byCategory[declared]
-                ?: continue
+            // Same rules as folders and Tidy up: well-known packages first, then the declared category.
+            val name = categoryOf(app) ?: continue
             buckets.getOrPut(name) { mutableListOf() } += app
         }
         return buckets.filterValues { it.size >= 2 }

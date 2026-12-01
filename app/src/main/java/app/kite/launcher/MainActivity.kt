@@ -1,5 +1,9 @@
 package app.kite.launcher
 
+import app.kite.launcher.ui.components.LocalIconPack
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.CompositionLocalProvider
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProviderInfo
 import android.content.ActivityNotFoundException
@@ -44,7 +48,12 @@ class MainActivity : ComponentActivity() {
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() = Unit
         })
-        setContent { LauncherRoot(vm, onAddWidget = ::addWidget) }
+        setContent {
+            val settings by vm.settings.collectAsStateWithLifecycle()
+            CompositionLocalProvider(LocalIconPack provides settings.iconPack) {
+                LauncherRoot(vm, onAddWidget = ::addWidget)
+            }
+        }
     }
 
     override fun onStart() {

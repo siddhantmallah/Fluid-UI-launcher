@@ -1,5 +1,6 @@
 package app.kite.launcher.data
 
+import kotlinx.coroutines.flow.first
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
@@ -16,6 +17,9 @@ import kotlinx.coroutines.flow.map
 private val Context.kiteStore: DataStore<Preferences> by preferencesDataStore(name = "kite")
 
 enum class ThemeMode(val label: String) { System("Auto"), Light("Light"), Dark("Dark") }
+
+/** Looks for the home screen search bar. */
+enum class SearchBarStyle(val label: String) { Glass("Glass"), Solid("Solid"), Outline("Outline"), Rainbow("Rainbow"), Compact("Compact") }
 
 enum class IconSize(val label: String, val dp: Int) { Small("Small", 44), Medium("Medium", 52), Large("Large", 60) }
 
@@ -43,6 +47,9 @@ data class Settings(
     val drawerColumns: Int = 4,
     val homeLabels: Boolean = true,
     val showSearchBar: Boolean = true,
+    val searchBarStyle: SearchBarStyle = SearchBarStyle.Glass,
+    val iconPack: String = "",
+    val motionSensors: Boolean = true,
     val dockSuggestions: Boolean = true,
     val weather: Boolean = false,
     val calendarEvents: Boolean = false,
@@ -91,6 +98,9 @@ object Keys {
     val drawerColumns = intPreferencesKey("drawer_columns")
     val homeLabels = booleanPreferencesKey("home_labels")
     val showSearchBar = booleanPreferencesKey("show_search_bar")
+    val searchBarStyle = stringPreferencesKey("search_bar_style")
+    val iconPack = stringPreferencesKey("icon_pack")
+    val motionSensors = booleanPreferencesKey("motion_sensors")
     val dockSuggestions = booleanPreferencesKey("dock_suggestions")
     val weather = booleanPreferencesKey("glance_weather")
     val calendarEvents = booleanPreferencesKey("glance_calendar")
@@ -141,6 +151,9 @@ class Prefs(context: Context) {
             drawerColumns = p[Keys.drawerColumns] ?: 4,
             homeLabels = p[Keys.homeLabels] ?: true,
             showSearchBar = p[Keys.showSearchBar] ?: true,
+            searchBarStyle = runCatching { SearchBarStyle.valueOf(p[Keys.searchBarStyle] ?: "") }.getOrDefault(SearchBarStyle.Glass),
+            iconPack = p[Keys.iconPack] ?: "",
+            motionSensors = p[Keys.motionSensors] ?: true,
             dockSuggestions = p[Keys.dockSuggestions] ?: true,
             weather = p[Keys.weather] ?: false,
             calendarEvents = p[Keys.calendarEvents] ?: false,
@@ -185,6 +198,8 @@ class Prefs(context: Context) {
             }.toMap(),
         )
     }.distinctUntilChanged()
+
+    suspend fun homeLayout(): HomeLayout = userData.first().layout
 
     suspend fun <T> put(key: Preferences.Key<T>, value: T) {
         store.edit { it[key] = value }

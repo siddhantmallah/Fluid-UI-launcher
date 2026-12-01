@@ -233,7 +233,15 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     fun removeItem(item: HomeItem) = viewModelScope.launch {
         if (item.type == ItemType.Widget) widgets.delete(item.widgetId)
         if (item.type == ItemType.Shortcut) repo.unpinShortcut(item)
-        prefs.updateHome { it.remove(item.id) }
+        prefs.updateHome { layout ->
+            // Apps and folders can come back with a shake (widgets can't — their data is gone).
+            if (item.type == ItemType.App || item.type == ItemType.Folder) {
+                undoSnapshot = layout
+                undoWhat = "removing ${if (item.type == ItemType.Folder) "\"${item.folderName}\"" else "that app"}"
+                _canUndoTidy.value = true
+            }
+            layout.remove(item.id)
+        }
     }
 
     fun resizeItem(item: HomeItem, x: Int, y: Int, w: Int, h: Int) = viewModelScope.launch {
@@ -406,46 +414,104 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    // ---- Fluid AI: tidy up -------------------------------------------------------------------------
-    private var beforeTidy: HomeLayout? = null
+    // ---- Fluid AI: tidy up, undo -------------------------------------------------------------------
+    private var undoSnapshot: HomeLayout? = null
+    private var undoWhat = ""
     private val _canUndoTidy = kotlinx.coroutines.flow.MutableStateFlow(false)
     val canUndoTidy: StateFlow<Boolean> = _canUndoTidy
 
+    fun <T> putSetting(key: androidx.datastore.preferences.core.Preferences.Key<T>, value: T) = viewModelScope.launch { prefs.put(key, value) }
+
     /**
-     * Gathers loose home-screen apps of the same kind (on each page) into folders where the first of them
-     * sits, frees the space, and lets on-device AI name each folder. Undo restores the exact layout.
+     * Sorts every app on each page into a folder for its category — loose apps and apps sitting in some
+     * other folder alike. A folder that's already mostly that category is reused (and keeps its name if you
+     * renamed it); otherwise one is made where the first loose app was. Folders left with one app turn back
+     * into that app, empty ones disappear. On-device AI then names new folders. Undo restores everything.
      */
     fun tidyUp() = viewModelScope.launch {
-        val created = mutableListOf<Pair<Long, List<String>>>()
-        var gathered = 0
         val byKey = apps.value.associateBy { it.key }
+        fun cat(key: String) = byKey[key]?.let { AppGroups.categoryOf(it) }
+        val touched = mutableListOf<Long>()
+        var sorted = 0
         prefs.updateHome { layout ->
-            beforeTidy = layout
+            val before = layout
             var l = layout
-            layout.items.filter { it.type == ItemType.App }.groupBy { it.page }.forEach { (_, items) ->
-                items.mapNotNull { item -> byKey[item.ref]?.let { app -> AppGroups.categoryOf(app)?.let { it to item } } }
-                    .groupBy({ it.first }, { it.second })
-                    .filter { it.value.size >= 2 }
-                    .forEach { (category, group) ->
-                        val anchor = group.minWith(compareBy({ it.y }, { it.x }))
-                        val keys = group.map { it.ref }
-                        l = l.update(anchor.id) { it.copy(type = ItemType.Folder, ref = folderRef(category.substringBefore(" &"), keys)) }
-                        group.filter { it.id != anchor.id }.forEach { l = l.remove(it.id) }
-                        created += anchor.id to keys
-                        gathered += group.size
+            for (page in layout.items.map { it.page }.distinct().sorted()) {
+                class Spot(val key: String, val holder: Long)
+                val spots = l.items.filter { it.page == page }.flatMap { item ->
+                    when (item.type) {
+                        ItemType.App -> listOf(Spot(item.ref, item.id))
+                        ItemType.Folder -> item.folderKeys.map { Spot(it, item.id) }
+                        else -> emptyList()
                     }
+                }
+                val groups = spots.mapNotNull { sp -> cat(sp.key)?.let { it to sp } }.groupBy({ it.first }, { it.second }).filter { it.value.size >= 2 }
+                for ((category, members) in groups) {
+                    val short = category.substringBefore(" &")
+                    fun current(id: Long) = l.items.firstOrNull { it.id == id }
+                    // A folder that's at least half this category already becomes the home for all of them.
+                    val target = members.map { it.holder }.distinct().mapNotNull(::current).filter { it.type == ItemType.Folder }
+                        .maxByOrNull { f -> f.folderKeys.count { cat(it) == category } }
+                        ?.takeIf { f -> f.folderKeys.count { cat(it) == category } * 2 >= f.folderKeys.size }
+                    val targetId: Long = when {
+                        target != null -> target.id
+                        else -> {
+                            val anchor = members.mapNotNull { current(it.holder) }.firstOrNull { it.type == ItemType.App }
+                            if (anchor != null) {
+                                l = l.update(anchor.id) { it.copy(type = ItemType.Folder, ref = folderRef(short, listOf(anchor.ref))) }
+                                anchor.id
+                            } else {
+                                val spot = l.nearestSpot(1, 1, cols, rows, 0, 0, page = page) ?: continue
+                                val ids = l.items.map { it.id }.toSet()
+                                l = l.add(ItemType.Folder, folderRef(short, emptyList()), spot.first, spot.second, 1, 1, page)
+                                l.items.first { it.id !in ids }.id
+                            }
+                        }
+                    }
+                    for (m in members) {
+                        if (m.holder == targetId) continue
+                        val holder = current(m.holder) ?: continue
+                        l = when (holder.type) {
+                            ItemType.App -> l.remove(holder.id)
+                            ItemType.Folder -> l.update(holder.id) { it.copy(ref = folderRef(it.folderName, it.folderKeys - m.key)) }
+                            else -> l
+                        }
+                        sorted++
+                    }
+                    l = l.update(targetId) { t ->
+                        val keepName = target != null && t.folderName != "Folder" && !AppGroups.isGeneratedName(t.folderName)
+                        t.copy(ref = folderRef(if (keepName) t.folderName else short, (t.folderKeys + members.map { it.key }).distinct()))
+                    }
+                    touched += targetId
+                }
+                // Folders emptied by the sort: one app left → just the app; none → gone.
+                l.items.filter { it.page == page && it.type == ItemType.Folder }.forEach { f ->
+                    when (f.folderKeys.size) {
+                        0 -> l = l.remove(f.id)
+                        1 -> l = l.update(f.id) { it.copy(type = ItemType.App, ref = f.folderKeys.single()) }
+                    }
+                }
+            }
+            if (l != before) {
+                undoSnapshot = before
+                undoWhat = "tidy up"
             }
             l
         }
-        _canUndoTidy.value = created.isNotEmpty()
-        toast(if (created.isEmpty()) "Already tidy — no two apps of the same kind on a page" else "✦ Tidied $gathered apps into ${created.size} folder${if (created.size == 1) "" else "s"}")
-        created.forEach { (id, keys) -> nameFolderWithAi(id, keys) }
+        _canUndoTidy.value = sorted > 0
+        toast(if (sorted == 0) "Already tidy — every app is in its category folder" else "✦ Sorted $sorted app${if (sorted == 1) "" else "s"} into category folders")
+        prefs.homeLayout().items.filter { it.id in touched && it.type == ItemType.Folder }.forEach { nameFolderWithAi(it.id, it.folderKeys) }
     }
 
-    fun undoTidy() = viewModelScope.launch {
-        val before = beforeTidy ?: return@launch
+    fun undoTidy() = undoLast()
+
+    /** Puts the home screen back as it was before the last Tidy up or removal (also: shake the phone). */
+    fun undoLast() = viewModelScope.launch {
+        val before = undoSnapshot ?: return@launch
         prefs.updateHome { before }
-        beforeTidy = null
+        toast("Undid ${undoWhat.ifBlank { "last change" }}")
+        undoSnapshot = null
+        undoWhat = ""
         _canUndoTidy.value = false
     }
 

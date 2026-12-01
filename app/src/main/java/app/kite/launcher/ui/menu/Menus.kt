@@ -307,7 +307,7 @@ fun HomeMenuSheet(
         val items = buildList<Triple<ImageVector, String, () -> Unit>> {
             add(Triple(Icons.Outlined.Widgets, "Widgets") { onWidgets() })
             add(Triple(Icons.Outlined.AutoAwesome, "Tidy up with AI") { onTidy() })
-            if (canUndoTidy) add(Triple(Icons.Outlined.Restore, "Undo tidy up") { onUndoTidy() })
+            if (canUndoTidy) add(Triple(Icons.Outlined.Restore, "Undo last change") { onUndoTidy() })
             add(Triple(Icons.Outlined.Wallpaper, "Wallpaper & style") { SystemActions.openWallpaperPicker(context); Unit })
             add(Triple(Icons.Outlined.Settings, "Home settings") { SystemActions.start(context, Intent(context, SettingsActivity::class.java)); Unit })
         }
@@ -320,7 +320,7 @@ fun HomeMenuSheet(
             onTidy()
         }
         if (canUndoTidy) {
-            HomeMenuRow(Icons.Outlined.Restore, "Undo tidy up") {
+            HomeMenuRow(Icons.Outlined.Restore, "Undo last change") {
                 onDismiss()
                 onUndoTidy()
             }
