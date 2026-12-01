@@ -3,6 +3,10 @@
 Newest first. Each "## version — date" section is shown in Kite's "What's new" after updating, and is
 used as the GitHub release notes by scripts/release.ps1.
 
+## 1.2.1 — 2026-12-01
+- The app drawer's search pill is now compact clear glass, just like the home screen's Compact search bar.
+- Apps fade softly under the pill so “Search apps” stays easy to read; the fade goes away while you scroll.
+
 ## 1.2.0 — 2026-12-01
 - Search bar styles: long-press the home search bar to pick Glass, Solid, Outline, Rainbow or Compact — or remove it (bring it back in Settings).
 - Icon packs: use any icon pack made for Nova, Lawnchair and most other launchers (Settings → Icon pack).
