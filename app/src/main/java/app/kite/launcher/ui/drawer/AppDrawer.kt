@@ -2,6 +2,7 @@ package app.kite.launcher.ui.drawer
 
 import androidx.compose.foundation.border
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import app.kite.launcher.ui.fluid.liquidGlass
 import androidx.compose.foundation.layout.ime
 import androidx.compose.ui.focus.onFocusChanged
@@ -228,7 +229,28 @@ fun AppDrawer(
                     columns = columns,
                     state = gridState,
                     contentPadding = PaddingValues(start = 8.dp, end = 24.dp, top = 4.dp, bottom = navBottom + 16.dp + 72.dp),
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        // Icons melt away at the bottom edge so the clear glass pill sits on a calm backdrop
+                        // (like the home bar on the wallpaper); the fade leaves with the pill while scrolling.
+                        .graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }
+                        .drawWithContent {
+                            drawContent()
+                            val strength = pillProgress.coerceIn(0f, 1f)
+                            if (strength > 0f) {
+                                val fadeTop = size.height - (navBottom + 120.dp).toPx()
+                                val fadeEnd = size.height - (navBottom + 18.dp).toPx()
+                                drawRect(
+                                    androidx.compose.ui.graphics.Brush.verticalGradient(
+                                        0f to androidx.compose.ui.graphics.Color.Black,
+                                        1f to androidx.compose.ui.graphics.Color.Black.copy(alpha = 1f - 0.92f * strength),
+                                        startY = fadeTop,
+                                        endY = fadeEnd,
+                                    ),
+                                    blendMode = androidx.compose.ui.graphics.BlendMode.DstIn,
+                                )
+                            }
+                        },
                 ) {
                     if (topRow.isNotEmpty()) {
                         items(topRow, key = { "suggested:" + it.key }) { app ->
@@ -279,7 +301,7 @@ fun AppDrawer(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .padding(bottom = pillBottom)
-                        .fillMaxWidth(0.6f)
+                        .fillMaxWidth(0.5f)
                         .graphicsLayer {
                             // Slide down and shrink away like a drop sinking; spring back up.
                             val p = pillProgress
@@ -338,39 +360,14 @@ private fun DrawerSearchField(
 ) {
     val cs = MaterialTheme.colorScheme
     val fluid = LocalFluid.current
-    // Floating: a raised, glossy 3D pill — lit from the top, shaded underneath, with a bright rim and a
-    // soft specular highlight, sitting on a deep shadow.
-    val top = androidx.compose.ui.graphics.lerp(cs.surfaceContainerHighest, androidx.compose.ui.graphics.Color.White, 0.35f)
-    val bottom = androidx.compose.ui.graphics.lerp(cs.surfaceContainerHighest, androidx.compose.ui.graphics.Color.Black, 0.12f)
+    // Floating: the same compact, see-through liquid-glass pill as the home screen's Compact search bar.
     Surface(
         shape = CircleShape,
         color = if (floating) androidx.compose.ui.graphics.Color.Transparent else cs.surfaceContainerHighest,
-        shadowElevation = if (floating) 14.dp else 0.dp,
         modifier = modifier
             .then(if (floating) Modifier else Modifier.fillMaxWidth())
-            .height(if (floating) 42.dp else 48.dp)
-            .then(
-                if (floating) {
-                    Modifier
-                        .background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(top, bottom)), CircleShape)
-                        .border(
-                            1.dp,
-                            androidx.compose.ui.graphics.Brush.verticalGradient(
-                                listOf(androidx.compose.ui.graphics.Color.White.copy(alpha = 0.85f), androidx.compose.ui.graphics.Color.White.copy(alpha = 0.05f), androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.18f)),
-                            ),
-                            CircleShape,
-                        )
-                        .drawBehind {
-                            drawOval(
-                                androidx.compose.ui.graphics.Brush.verticalGradient(listOf(androidx.compose.ui.graphics.Color.White.copy(alpha = 0.55f), androidx.compose.ui.graphics.Color.Transparent), startY = 0f, endY = size.height * 0.5f),
-                                topLeft = androidx.compose.ui.geometry.Offset(size.width * 0.08f, size.height * 0.06f),
-                                size = androidx.compose.ui.geometry.Size(size.width * 0.84f, size.height * 0.46f),
-                            )
-                        }
-                } else {
-                    Modifier
-                },
-            ),
+            .height(if (floating) 46.dp else 48.dp)
+            .then(if (floating) Modifier.liquidGlass(CircleShape, fill = 0.22f, rim = 0.6f) else Modifier),
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
