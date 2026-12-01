@@ -3,6 +3,9 @@
 Newest first. Each "## version — date" section is shown in Kite's "What's new" after updating, and is
 used as the GitHub release notes by scripts/release.ps1.
 
+## 1.1.2 — 2026-12-01
+- "What's new" now reliably appears after an update, and stays until you close it.
+
 ## 1.1.1 — 2026-12-01
 - "What's new" lists each change as a bullet point, so it's easier to scan.
 - First update delivered through Kite's own updater.

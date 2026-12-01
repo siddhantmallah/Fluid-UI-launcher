@@ -240,15 +240,18 @@ object Updater {
         val p = prefs(context)
         val seen = p.getString("seenVersion", null)
         val current = BuildConfig.VERSION_NAME
-        p.edit().putString("seenVersion", current).apply()
         if (seen == current) return null
         val info = runCatching { context.packageManager.getPackageInfo(context.packageName, 0) }.getOrNull()
         val updated = seen != null || (info != null && info.lastUpdateTime - info.firstInstallTime > 60_000)
-        if (!updated) return null
-        val all = changelog(context)
-        val fresh = if (seen != null) all.filter { isNewer(it.version, seen) } else all.take(1)
+        val fresh = if (!updated) emptyList() else changelog(context).let { all -> if (seen != null) all.filter { isNewer(it.version, seen) } else all.take(1) }
+        // Nothing to show (fresh install): remember this version now. Otherwise it's only marked as seen
+        // when you close the sheet — Android often restarts the home screen right after an update, and
+        // marking it early made that second start skip the sheet.
+        if (fresh.isEmpty()) markWhatsNewSeen(context)
         return fresh.takeIf { it.isNotEmpty() }
     }
+
+    fun markWhatsNewSeen(context: Context) = prefs(context).edit().putString("seenVersion", BuildConfig.VERSION_NAME).apply()
 
     /** (HTTP status, body when successful); status 0 when the request itself failed. */
     private fun get(url: String): Pair<Int, String?> = runCatching {

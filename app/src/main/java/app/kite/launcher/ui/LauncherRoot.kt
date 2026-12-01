@@ -820,7 +820,12 @@ private fun LauncherContent(vm: LauncherViewModel, onAddWidget: (AppWidgetProvid
         }
     }
     if (updateSheet) UpdateSheet(onDismiss = { Updater.sheetRequested.value = false })
-    whatsNew?.let { entries -> WhatsNewSheet(entries, onDismiss = { whatsNew = null }) }
+    whatsNew?.let { entries ->
+        WhatsNewSheet(entries, onDismiss = {
+            Updater.markWhatsNewSeen(context)
+            whatsNew = null
+        })
+    }
     val canUndoTidy by vm.canUndoTidy.collectAsStateWithLifecycle()
     if (homeMenu) {
         HomeMenuSheet(
