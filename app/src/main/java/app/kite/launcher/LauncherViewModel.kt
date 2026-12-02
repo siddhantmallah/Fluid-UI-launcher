@@ -228,7 +228,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     fun builtinSize(type: ItemType): Pair<Int, Int> = when (type) {
         ItemType.Clock -> minOf(cols, 4) to 2
-        ItemType.Today -> cols to 3
+        ItemType.Today -> cols to 2 // grows with weather and events; resize for the hourly strip
         else -> cols to 1
     }
 

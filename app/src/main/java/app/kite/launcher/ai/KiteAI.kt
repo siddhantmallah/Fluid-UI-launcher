@@ -123,11 +123,13 @@ object KiteAI {
         if (labels.size < 2) return null
         val name = generate(
             "Suggest a short folder name (1 or 2 words, Title Case, no quotes, no punctuation) for a phone folder " +
-                "containing these apps: ${labels.joinToString(", ")}.\nFolder name:",
+                "containing these apps: ${labels.joinToString(", ")}. Name what they have in common (like Shopping, " +
+                "Music, Travel, Social), never one of the app names.\nFolder name:",
             maxTokens = 8,
             temperature = 0.2f,
         )?.lineSequence()?.firstOrNull()?.replace(Regex("[^\\p{L}\\p{N} &]"), "")?.trim()
-        return name?.takeIf { it.length in 2..20 }
+        // A folder called after one of its own apps ("Amazon Pay") isn't a name — let the category guess win.
+        return name?.takeIf { it.length in 2..20 && labels.none { label -> label.equals(it, ignoreCase = true) } }
     }
 
     /** One line that sums up an app's notifications (who + what), generated on the phone. */
