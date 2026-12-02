@@ -30,6 +30,7 @@ import androidx.compose.material.icons.outlined.Dehaze
 import androidx.compose.material.icons.outlined.DirectionsCar
 import androidx.compose.material.icons.outlined.DoNotDisturbOn
 import androidx.compose.material.icons.outlined.Event
+import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material.icons.outlined.FlashOn
 import androidx.compose.material.icons.outlined.FlashlightOn
 import androidx.compose.material.icons.outlined.Grain
@@ -129,6 +130,10 @@ fun GlanceWidget(settings: Settings, color: Color, shadow: Shadow?, modifier: Mo
         value = commute?.let { Travel.trip(context, it.second, settings.trafficKey) }?.takeIf { it.minutes > 0 }
     }
     val music = media?.takeIf { settings.nowPlaying }
+    val update by app.kite.launcher.update.PlayUpdates.state.collectAsStateWithLifecycle()
+    val updateFlow = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.StartIntentSenderForResult(),
+    ) { }
 
     val locale = LocalConfiguration.current.locales[0]
     val is24h = DateFormat.is24HourFormat(context)
@@ -159,6 +164,16 @@ fun GlanceWidget(settings: Settings, color: Color, shadow: Shadow?, modifier: Mo
                 val leave = if (leaveAt <= now) "Leave now" else "Leave by ${timeFormat.format(Date(leaveAt))}"
                 add(GlanceChip(Icons.Outlined.DirectionsCar, "$leave · ${tripText(trip)}") { Travel.openDirections(context, trip.dest) })
             }
+        }
+        // A newer version on Google Play: one tap downloads it in the background, a second restarts into it.
+        when (val u = update) {
+            is app.kite.launcher.update.PlayUpdates.State.Available ->
+                add(GlanceChip(Icons.Outlined.SystemUpdate, "Update available") { app.kite.launcher.update.PlayUpdates.start(updateFlow) })
+            is app.kite.launcher.update.PlayUpdates.State.Downloading ->
+                add(GlanceChip(Icons.Outlined.SystemUpdate, "Updating · ${u.percent}%"))
+            app.kite.launcher.update.PlayUpdates.State.Ready ->
+                add(GlanceChip(Icons.Outlined.SystemUpdate, "Restart to update") { app.kite.launcher.update.PlayUpdates.restart() })
+            app.kite.launcher.update.PlayUpdates.State.None -> Unit
         }
         if (headline == Headline.Commute) {
             commuteTrip?.delayMinutes?.let { delay ->

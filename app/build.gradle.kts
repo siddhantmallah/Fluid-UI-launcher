@@ -86,6 +86,8 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     // On-device Gemini Nano (via Android AICore) for Fluid AI. Optional at runtime: Kite falls back to rules.
     implementation(libs.mlkit.genai.prompt)
+    // "Update available" prompts through Google Play (Play installs it; the app never updates itself).
+    implementation(libs.play.app.update)
 
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)

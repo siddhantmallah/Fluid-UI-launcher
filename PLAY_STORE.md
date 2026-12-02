@@ -100,6 +100,9 @@ Full description draft:
 - Native libraries are 16 KB page-aligned (required for Android 15+ devices).
 - No `QUERY_ALL_PACKAGES`: package visibility uses `<queries>` intents only.
 - No self-updater and no `REQUEST_INSTALL_PACKAGES` (Play forbids apps that update themselves).
+- Update prompts use Google Play's In-App Updates (`update/PlayUpdates.kt`): At a Glance and Settings show
+  "Update available" when Play has a newer version for this user (test tracks included); Play downloads and
+  installs it. Debug builds use Play's fake update manager so the prompt can be tried before a release.
 - Signing: release builds use your upload key once `keystore.properties` exists. Without it they fall
   back to the debug key (fine on your own phone; Play Console rejects it).
 - The old test builds were `app.kite.launcher`, a different app to Android. Installing

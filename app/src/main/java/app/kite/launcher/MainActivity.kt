@@ -69,6 +69,8 @@ class MainActivity : ComponentActivity() {
         widgets.startListening()
         vm.refreshUsage()
         kite.media.start()
+        // Is a newer version waiting on Google Play? (At a Glance shows "Update available".)
+        app.kite.launcher.update.PlayUpdates.check(this)
     }
 
     override fun onNewIntent(intent: Intent) {

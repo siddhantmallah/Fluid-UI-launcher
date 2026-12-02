@@ -102,6 +102,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.datastore.preferences.core.Preferences
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import app.kite.launcher.ai.KiteAI
 import app.kite.launcher.data.WallpaperStore
@@ -110,6 +111,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.kite.launcher.BuildConfig
 import app.kite.launcher.data.IconSize
 import app.kite.launcher.ui.components.AppIcon
+import app.kite.launcher.update.PlayUpdates
 import app.kite.launcher.ui.fluid.LiquidSwitch
 import app.kite.launcher.ui.fluid.pourIn
 import app.kite.launcher.data.Keys
@@ -198,7 +200,10 @@ fun SettingsScreen(settings: Settings, onBack: () -> Unit) {
         }
     }
 
-    // Updates
+    // Updates: Google Play's In-App Updates says when a newer version is waiting.
+    val playUpdate by PlayUpdates.state.collectAsState()
+    val updateFlow = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { }
+    LaunchedEffect(Unit) { PlayUpdates.check(context, force = true) }
     var showChangelog by remember { mutableStateOf(false) }
 
     var showEngines by remember { mutableStateOf(false) }
@@ -304,8 +309,18 @@ fun SettingsScreen(settings: Settings, onBack: () -> Unit) {
 
             item { SectionHeader("Updates") }
             item {
-                ClickRow("Updates", "Fluid AI Launcher ${BuildConfig.VERSION_NAME} · updated by Google Play", Icons.Outlined.SystemUpdate) {
-                    SystemActions.openStoreListing(context)
+                val subtitle = when (val u = playUpdate) {
+                    is PlayUpdates.State.Available -> "Update available · tap to download"
+                    is PlayUpdates.State.Downloading -> "Downloading update · ${u.percent}%"
+                    PlayUpdates.State.Ready -> "Update downloaded · tap to restart"
+                    PlayUpdates.State.None -> "Fluid AI Launcher ${BuildConfig.VERSION_NAME} · updated by Google Play"
+                }
+                ClickRow("Updates", subtitle, Icons.Outlined.SystemUpdate) {
+                    when (playUpdate) {
+                        is PlayUpdates.State.Available -> if (!PlayUpdates.start(updateFlow)) SystemActions.openStoreListing(context)
+                        PlayUpdates.State.Ready -> PlayUpdates.restart()
+                        else -> SystemActions.openStoreListing(context)
+                    }
                 }
             }
             item {
