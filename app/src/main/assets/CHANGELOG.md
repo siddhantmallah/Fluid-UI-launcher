@@ -3,6 +3,14 @@
 Newest first. Each "## version — date" section is shown in "What's new" after updating, and
 scripts/release.ps1 prints it as the Play Store release notes (keep it under 500 characters).
 
+## 1.2.4 — 2026-12-02
+- More fluid: drawer rows flow in behind the sheet, the A–Z letter swells out as a drop, and the profile tabs share a stretchy liquid pill.
+- Dialogs pour out from where you tap; Settings rows flow in; switches have a liquid thumb.
+- Faster drawer that no longer redraws nonstop, saving battery.
+- Drawer groups pour out of their icon and show every app clearly (no faded last row or see-through panel).
+- Hidden apps show their icons.
+- On Samsung, the Private tab is now called Secure Folder.
+
 ## 1.2.3 — 2026-12-02
 - Reporting a Fluid AI answer now sends it straight from the app, no browser or account needed.
 

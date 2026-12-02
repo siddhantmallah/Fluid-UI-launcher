@@ -56,6 +56,14 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    // Fluid dialogs pour out of the spot you tapped.
+    override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
+        if (ev.actionMasked == android.view.MotionEvent.ACTION_DOWN) {
+            app.kite.launcher.ui.fluid.FluidTouch.last = androidx.compose.ui.geometry.Offset(ev.rawX, ev.rawY)
+        }
+        return super.dispatchTouchEvent(ev)
+    }
+
     override fun onStart() {
         super.onStart()
         widgets.startListening()

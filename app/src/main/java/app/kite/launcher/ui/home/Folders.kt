@@ -44,7 +44,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material3.AlertDialog
+import app.kite.launcher.ui.fluid.FluidAlertDialog as AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
@@ -381,7 +381,8 @@ fun FolderPopup(
                     }
                 }
                 .clip(RoundedCornerShape(34.dp))
-                .then(if (liquid) Modifier else Modifier.background(if (fluid) glass.copy(alpha = 0.9f) else glass))
+                // Solid enough that the drawer's icons and labels behind don't show through.
+                .then(if (liquid) Modifier else Modifier.background(if (fluid) glass.copy(alpha = 0.97f) else glass))
                 .then(if (fluid) Modifier.liquidGlass(RoundedCornerShape(34.dp), fill = 0.04f, rim = 0.55f) else Modifier)
                 .clickable(noRipple, null) { },
         ) {
@@ -432,8 +433,10 @@ fun FolderPopup(
                                     Modifier
                                         .weight(1f)
                                         .graphicsLayer {
-                                            // Icons pop in one after another as the panel opens.
-                                            val local = ((progress.value - 0.4f - index * 0.04f) / 0.4f).coerceIn(0f, 1f)
+                                            // Icons pop in one after another as the panel opens. The step shrinks for big
+                                            // folders so the last icon still lands fully opaque.
+                                            val step = minOf(0.04f, 0.2f / apps.size.coerceAtLeast(1))
+                                            val local = ((progress.value - 0.4f - index * step) / 0.4f).coerceIn(0f, 1f)
                                             alpha = local
                                             scaleX = 0.6f + 0.4f * local
                                             scaleY = 0.6f + 0.4f * local

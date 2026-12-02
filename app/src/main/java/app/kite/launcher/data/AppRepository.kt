@@ -42,7 +42,13 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.Collator
 
-enum class ProfileKind(val title: String) { Personal("Personal"), Work("Work"), Private("Private"), Clone("Clone") }
+enum class ProfileKind(private val baseTitle: String) {
+    Personal("Personal"), Work("Work"), Private("Private"), Clone("Clone");
+
+    /** Samsung builds Secure Folder on Android's Private Space, so call it what the phone calls it. */
+    val title: String
+        get() = if (this == Private && Build.MANUFACTURER.equals("samsung", ignoreCase = true)) "Secure Folder" else baseTitle
+}
 
 /** One launchable activity, in one user profile. */
 data class AppEntry(

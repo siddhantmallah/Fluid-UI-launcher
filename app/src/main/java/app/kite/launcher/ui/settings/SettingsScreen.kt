@@ -68,7 +68,7 @@ import app.kite.launcher.glance.WeatherRepository
 import app.kite.launcher.system.Usage
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.outlined.Wallpaper
-import androidx.compose.material3.AlertDialog
+import app.kite.launcher.ui.fluid.FluidAlertDialog as AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -109,6 +109,9 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.kite.launcher.BuildConfig
 import app.kite.launcher.data.IconSize
+import app.kite.launcher.ui.components.AppIcon
+import app.kite.launcher.ui.fluid.LiquidSwitch
+import app.kite.launcher.ui.fluid.pourIn
 import app.kite.launcher.data.Keys
 import app.kite.launcher.data.Settings
 import app.kite.launcher.data.SwipeDownAction
@@ -206,7 +209,7 @@ fun SettingsScreen(settings: Settings, onBack: () -> Unit) {
     var showAiReport by remember { mutableStateOf(false) }
 
     if (showBarStyle) {
-        androidx.compose.material3.AlertDialog(
+        AlertDialog(
             onDismissRequest = { showBarStyle = false },
             title = { Text("Search bar style") },
             text = {
@@ -234,7 +237,7 @@ fun SettingsScreen(settings: Settings, onBack: () -> Unit) {
     }
     if (showIconPacks) {
         val packs = remember { IconPacks.installed(context) }
-        androidx.compose.material3.AlertDialog(
+        AlertDialog(
             onDismissRequest = { showIconPacks = false },
             title = { Text("Icon pack") },
             text = {
@@ -706,8 +709,22 @@ private fun HiddenAppsDialog(onDismiss: () -> Unit) {
             } else {
                 LazyColumn {
                     items(hidden, key = { it.key }) { app ->
-                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                            Text(userData.renamed[app.key] ?: app.label, modifier = Modifier.weight(1f))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 4.dp),
+                        ) {
+                            AppIcon(app, 36.dp, themed = false)
+                            Text(
+                                userData.renamed[app.key] ?: app.label,
+                                style = MaterialTheme.typography.bodyLarge,
+                                maxLines = 1,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(horizontal = 12.dp),
+                            )
                             TextButton(onClick = { scope.launch { kite.prefs.setHidden(app.key, false) } }) { Text("Unhide") }
                         }
                     }
@@ -748,7 +765,7 @@ private fun SectionHeader(title: String) {
         title,
         style = MaterialTheme.typography.labelLarge,
         color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 24.dp, bottom = 4.dp),
+        modifier = Modifier.pourIn().padding(start = 24.dp, end = 24.dp, top = 24.dp, bottom = 4.dp),
     )
 }
 
@@ -765,8 +782,8 @@ private fun SwitchRow(
         headlineContent = { Text(title) },
         supportingContent = subtitle?.let { { Text(it) } },
         leadingContent = { Icon(icon, contentDescription = null) },
-        trailingContent = { Switch(checked = checked, onCheckedChange = onCheckedChange) },
-        modifier = Modifier.clickable { onRowClick?.invoke() ?: onCheckedChange(!checked) },
+        trailingContent = { LiquidSwitch(checked = checked, onCheckedChange = onCheckedChange) },
+        modifier = Modifier.pourIn().clickable { onRowClick?.invoke() ?: onCheckedChange(!checked) },
     )
 }
 
@@ -776,7 +793,7 @@ private fun ClickRow(title: String, subtitle: String?, icon: ImageVector, onClic
         headlineContent = { Text(title) },
         supportingContent = subtitle?.let { { Text(it) } },
         leadingContent = { Icon(icon, contentDescription = null) },
-        modifier = Modifier.clickable(onClick = onClick),
+        modifier = Modifier.pourIn().clickable(onClick = onClick),
     )
 }
 
@@ -789,7 +806,7 @@ private fun <T> ChoiceRow(
     label: (T) -> String,
     onSelect: (T) -> Unit,
 ) {
-    Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+    Column(Modifier.pourIn().padding(horizontal = 16.dp, vertical = 10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(24.dp))
             Text(title, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(start = 16.dp))

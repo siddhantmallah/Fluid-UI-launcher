@@ -33,15 +33,18 @@ object FluidSensors {
 }
 
 @Composable
-fun FluidSensorEffect(enabled: Boolean, onShake: () -> Unit) {
+fun FluidSensorEffect(enabled: Boolean, onShake: () -> Unit, paused: Boolean = false) {
     val context = LocalContext.current
     val shake by rememberUpdatedState(onShake)
-    LifecycleResumeEffect(enabled) {
+    LifecycleResumeEffect(enabled, paused) {
         if (!enabled) {
             FluidSensors.tilt = Offset.Zero
             FluidSensors.bright = false
             return@LifecycleResumeEffect onPauseOrDispose { }
         }
+        // Paused (a panel covers home): stop listening but keep the last tilt, so nothing jumps; holding the
+        // phone would otherwise redraw the drawer ~60 times a second.
+        if (paused) return@LifecycleResumeEffect onPauseOrDispose { }
         val sm = context.getSystemService(Context.SENSOR_SERVICE) as SensorManager
         val gravity = sm.getDefaultSensor(Sensor.TYPE_GRAVITY) ?: sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
         val motion = sm.getDefaultSensor(Sensor.TYPE_LINEAR_ACCELERATION)

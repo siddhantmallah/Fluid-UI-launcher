@@ -86,6 +86,10 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalFocusManager
@@ -112,7 +116,7 @@ fun AppDrawer(
     dragging: Boolean,
     suggestions: List<AppItem>,
     groups: List<DrawerGroup>,
-    onOpenGroup: (DrawerGroup) -> Unit,
+    onOpenGroup: (DrawerGroup, Rect?) -> Unit,
     panelAlpha: Float,
     onAppDragStart: (AppItem, Offset, Size) -> Unit,
     onAppDrag: (Offset) -> Unit,
@@ -174,6 +178,7 @@ fun AppDrawer(
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
     val fluid = LocalFluid.current
+    val gridSpot = remember { GridSpot() }
     val edgeDepth = with(LocalDensity.current) { 64.dp.toPx() }
     val cornerPx = with(LocalDensity.current) { 28.dp.toPx() }
     Surface(
@@ -219,7 +224,11 @@ fun AppDrawer(
                         .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)),
                 )
                 if (profiles.size > 1) {
-                    ProfileChips(profiles, selected, onSelect = { selected = it }, onToggle = onToggleProfile)
+                    if (fluid) {
+                        LiquidTabs(profiles, selected, onSelect = { selected = it }, onToggle = onToggleProfile)
+                    } else {
+                        ProfileChips(profiles, selected, onSelect = { selected = it }, onToggle = onToggleProfile)
+                    }
                 }
             }
 
@@ -232,6 +241,7 @@ fun AppDrawer(
                     contentPadding = PaddingValues(start = 8.dp, end = 24.dp, top = 4.dp, bottom = navBottom + 130.dp),
                     modifier = Modifier
                         .fillMaxSize()
+                        .onPlaced { gridSpot.coords = it }
                         // Icons melt away at the bottom edge so the clear glass pill sits on a calm backdrop
                         // (like the home bar on the wallpaper); the fade leaves with the pill while scrolling.
                         .graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }
@@ -256,6 +266,7 @@ fun AppDrawer(
                     if (topRow.isNotEmpty()) {
                         items(topRow, key = { "suggested:" + it.key }) { app ->
                             AppTile(
+                                modifier = Modifier.liquidRow(controller, gridSpot, fluid),
                                 app = app,
                                 iconSize = settings.iconSize.dp.dp,
                                 themed = settings.themedIcons,
@@ -273,11 +284,12 @@ fun AppDrawer(
                     }
                     if (groupRow.isNotEmpty()) {
                         item(key = "groups", span = { GridItemSpan(maxLineSpan) }) {
-                            GroupsRow(groupRow, settings, onOpenGroup)
+                            Box(Modifier.liquidRow(controller, gridSpot, fluid)) { GroupsRow(groupRow, settings, onOpenGroup) }
                         }
                     }
                     items(shown, key = { it.key }) { app ->
                         AppTile(
+                            modifier = Modifier.liquidRow(controller, gridSpot, fluid),
                             app = app,
                             iconSize = settings.iconSize.dp.dp,
                             themed = settings.themedIcons,
@@ -316,6 +328,7 @@ fun AppDrawer(
                 )
                 if (letterIndex.size > 1) {
                     FastScroller(
+                        fluid = fluid,
                         letters = letterIndex.keys.toList(),
                         onLetter = { letter -> letterIndex[letter]?.let { scope.launch { gridState.scrollToItem(it) } } },
                         modifier = Modifier
@@ -469,7 +482,7 @@ private fun QuietBanner(profile: Profile, onToggle: (Profile) -> Unit) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 6.dp)) {
             Icon(if (private) Icons.Outlined.Lock else Icons.Outlined.WorkOff, contentDescription = null)
             Text(
-                if (private) "Private space is locked" else "${profile.kind.title} apps are paused",
+                if (private) "${profile.kind.title} is locked. Unlock to see its apps here." else "${profile.kind.title} apps are paused",
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier
                     .weight(1f)
@@ -483,13 +496,61 @@ private fun QuietBanner(profile: Profile, onToggle: (Profile) -> Unit) {
     }
 }
 
-/** A–Z strip on the right edge: touch or drag to jump. */
+/** A–Z strip on the right edge: touch or drag to jump. In Fluid design the letter swells out of the strip as a drop. */
 @Composable
-private fun FastScroller(letters: List<Char>, onLetter: (Char) -> Unit, modifier: Modifier = Modifier) {
+private fun FastScroller(letters: List<Char>, onLetter: (Char) -> Unit, modifier: Modifier = Modifier, fluid: Boolean = false) {
     var active by remember { mutableStateOf<Char?>(null) }
+    // Fluid: the drop keeps showing its last letter while it sinks back into the strip.
+    var shown by remember { mutableStateOf<Char?>(null) }
+    var touchY by remember { mutableStateOf(0f) }
+    var columnTop by remember { mutableStateOf(0f) }
+    val swell = remember { androidx.compose.animation.core.Animatable(0f) }
     val haptics = LocalHapticFeedback.current
     val cs = MaterialTheme.colorScheme
-    Box(modifier.fillMaxHeight()) {
+    val goo = fluid && app.kite.launcher.ui.fluid.gooSupported
+    LaunchedEffect(active) {
+        if (!goo) return@LaunchedEffect
+        if (active != null) {
+            shown = active
+            swell.animateTo(1f, androidx.compose.animation.core.spring(dampingRatio = 0.55f, stiffness = 420f))
+        } else if (shown != null) {
+            swell.animateTo(0f, androidx.compose.animation.core.spring(dampingRatio = 0.8f, stiffness = 520f))
+            shown = null
+        }
+    }
+    Box(modifier.fillMaxHeight().then(if (goo) Modifier.width(160.dp) else Modifier)) {
+        if (goo && shown != null) {
+            val density = LocalDensity.current
+            val blur = with(density) { 10.dp.toPx() }
+            val color = cs.primaryContainer.copy(alpha = 1f)
+            // The drop and a bead on the strip, blurred and re-sharpened together so they share a liquid neck.
+            androidx.compose.foundation.Canvas(
+                Modifier
+                    .matchParentSize()
+                    .graphicsLayer { renderEffect = app.kite.launcher.ui.fluid.gooEffect(blur) },
+            ) {
+                val s = swell.value
+                val y = columnTop + touchY
+                val stripX = size.width - 12.dp.toPx()
+                val far = size.width - 104.dp.toPx()
+                val x = stripX + (far - stripX) * s
+                drawCircle(color, radius = 13.dp.toPx() * (0.6f + 0.4f * s.coerceIn(0f, 1f)), center = Offset(stripX, y))
+                drawCircle(color, radius = 34.dp.toPx() * s.coerceIn(0f, 1.2f), center = Offset(x, y))
+            }
+            Text(
+                shown.toString(),
+                style = MaterialTheme.typography.headlineMedium,
+                color = cs.onPrimaryContainer,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .graphicsLayer {
+                        val s = swell.value
+                        translationX = -(12.dp.toPx() + (92.dp.toPx()) * s) + size.width / 2f
+                        translationY = columnTop + touchY - size.height / 2f
+                        alpha = ((s - 0.35f) / 0.4f).coerceIn(0f, 1f)
+                    },
+            )
+        }
         Column(
             verticalArrangement = Arrangement.SpaceEvenly,
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -497,8 +558,10 @@ private fun FastScroller(letters: List<Char>, onLetter: (Char) -> Unit, modifier
                 .align(Alignment.CenterEnd)
                 .width(24.dp)
                 .fillMaxHeight(0.85f)
+                .onPlaced { columnTop = it.positionInParent().y }
                 .pointerInput(letters) {
                     fun pick(y: Float) {
+                        touchY = y.coerceIn(0f, size.height.toFloat())
                         val i = ((y / size.height) * letters.size).toInt().coerceIn(0, letters.lastIndex)
                         val c = letters[i]
                         if (c != active) {
@@ -530,26 +593,164 @@ private fun FastScroller(letters: List<Char>, onLetter: (Char) -> Unit, modifier
                 )
             }
         }
-        active?.let { letter ->
-            Surface(
-                shape = CircleShape,
-                color = cs.primaryContainer,
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .padding(end = 72.dp)
-                    .size(64.dp),
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Text(letter.toString(), style = MaterialTheme.typography.headlineMedium, color = cs.onPrimaryContainer)
+        if (!goo) {
+            active?.let { letter ->
+                Surface(
+                    shape = CircleShape,
+                    color = cs.primaryContainer,
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .padding(end = 72.dp)
+                        .size(64.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(letter.toString(), style = MaterialTheme.typography.headlineMedium, color = cs.onPrimaryContainer)
+                    }
                 }
             }
         }
     }
 }
 
+/** Where the drawer grid is, so each tile can tell how far down it sits. Not state: read only while drawing. */
+private class GridSpot {
+    var coords: LayoutCoordinates? = null
+}
+
+/**
+ * Drawer rows move like liquid: while the sheet is pulled up, the rows near the top trail behind and catch up as
+ * it lands (and lead the way down when it closes). Only transforms change, and nothing moves once it's open.
+ */
+@Composable
+private fun Modifier.liquidRow(controller: DrawerController, grid: GridSpot, fluid: Boolean): Modifier {
+    if (!fluid) return this
+    val spot = remember { floatArrayOf(0f) }
+    return this
+        .onPlaced { c ->
+            val g = grid.coords
+            if (g != null && g.isAttached && c.isAttached) {
+                val y = g.localPositionOf(c, Offset.Zero).y
+                spot[0] = (y / g.size.height.coerceAtLeast(1)).coerceIn(0f, 1f)
+            }
+        }
+        .graphicsLayer {
+            val p = controller.progress
+            if (p >= 1f || p <= 0f) return@graphicsLayer
+            val lag = 0.32f * (1f - spot[0])
+            val local = ((p - lag) / (1f - lag)).coerceIn(0f, 1f)
+            val eased = 1f - (1f - local) * (1f - local)
+            translationY = (1f - eased) * 110.dp.toPx() * (1.2f - spot[0])
+            alpha = (0.25f + 0.75f * eased)
+            val sc = 0.9f + 0.1f * eased
+            scaleX = sc
+            scaleY = sc
+        }
+}
+
+/**
+ * Personal / Work / Secure Folder as tabs with one liquid pill underneath. Switching tabs stretches the pill:
+ * the leading edge darts ahead, the trailing edge follows, and it thins in the middle like a drop pulled apart.
+ */
+@Composable
+private fun LiquidTabs(
+    profiles: List<Profile>,
+    selected: ProfileKind,
+    onSelect: (ProfileKind) -> Unit,
+    onToggle: (Profile) -> Unit,
+) {
+    val cs = MaterialTheme.colorScheme
+    val kinds = profiles.distinctBy { it.kind }
+    val bounds = remember { androidx.compose.runtime.mutableStateMapOf<ProfileKind, Pair<Float, Float>>() }
+    val left = remember { androidx.compose.animation.core.Animatable(0f) }
+    val right = remember { androidx.compose.animation.core.Animatable(0f) }
+    var placed by remember { mutableStateOf(false) }
+    val target = bounds[selected]
+    LaunchedEffect(selected, target) {
+        val b = target ?: return@LaunchedEffect
+        if (!placed) {
+            left.snapTo(b.first)
+            right.snapTo(b.second)
+            placed = true
+            return@LaunchedEffect
+        }
+        val toRight = b.first > left.value
+        val fast = androidx.compose.animation.core.spring<Float>(dampingRatio = 0.72f, stiffness = 900f)
+        val slow = androidx.compose.animation.core.spring<Float>(dampingRatio = 0.58f, stiffness = 260f)
+        launch { right.animateTo(b.second, if (toRight) fast else slow) }
+        launch { left.animateTo(b.first, if (toRight) slow else fast) }
+    }
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.padding(horizontal = 16.dp),
+    ) {
+        Box(Modifier.height(40.dp)) {
+            androidx.compose.foundation.Canvas(Modifier.matchParentSize()) {
+                if (!placed) return@Canvas
+                val l = left.value
+                val r = right.value
+                val w = r - l
+                val rest = target?.let { it.second - it.first } ?: w
+                val stretch = ((w / rest.coerceAtLeast(1f)) - 1f).coerceIn(0f, 1.5f)
+                val h = size.height * (1f - 0.22f * stretch)
+                drawRoundRect(
+                    cs.secondaryContainer,
+                    topLeft = Offset(l, (size.height - h) / 2f),
+                    size = Size(w, h),
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(h / 2f),
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxHeight()) {
+                kinds.forEach { p ->
+                    val on = p.kind == selected
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .onPlaced { c ->
+                                val x = c.positionInParent().x
+                                bounds[p.kind] = x to x + c.size.width
+                            }
+                            .clip(CircleShape)
+                            .clickable(role = androidx.compose.ui.semantics.Role.Tab) { onSelect(p.kind) }
+                            .padding(horizontal = 14.dp),
+                    ) {
+                        Icon(
+                            p.kind.icon(),
+                            contentDescription = null,
+                            tint = if (on) cs.onSecondaryContainer else cs.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            p.kind.title,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = if (on) cs.onSecondaryContainer else cs.onSurfaceVariant,
+                            modifier = Modifier.padding(start = 8.dp),
+                        )
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.weight(1f))
+        val current = profiles.firstOrNull { it.kind == selected }
+        if (current != null && current.kind != ProfileKind.Personal && !current.quiet) {
+            AssistChip(
+                onClick = { onToggle(current) },
+                label = { Text(if (current.kind == ProfileKind.Private) "Lock" else "Pause") },
+                leadingIcon = {
+                    Icon(
+                        if (current.kind == ProfileKind.Private) Icons.Outlined.Lock else Icons.Outlined.WorkOff,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                },
+            )
+        }
+    }
+}
+
 /** Your groups and the generated ones, as a swipeable row of folder tiles above the A–Z list. */
 @Composable
-private fun GroupsRow(groups: List<DrawerGroup>, settings: Settings, onOpen: (DrawerGroup) -> Unit) {
+private fun GroupsRow(groups: List<DrawerGroup>, settings: Settings, onOpen: (DrawerGroup, Rect?) -> Unit) {
     Column(Modifier.padding(bottom = 4.dp)) {
         Text(
             "Groups",
@@ -562,15 +763,17 @@ private fun GroupsRow(groups: List<DrawerGroup>, settings: Settings, onOpen: (Dr
             contentPadding = PaddingValues(horizontal = 4.dp),
         ) {
             items(groups, key = { it.id }) { group ->
+                val iconAt = remember { arrayOf<LayoutCoordinates?>(null) }
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier
                         .width(84.dp)
                         .clip(RoundedCornerShape(18.dp))
-                        .clickable { onOpen(group) }
+                        .clickable { onOpen(group, iconAt[0]?.takeIf { it.isAttached }?.boundsInRoot()) }
                         .padding(vertical = 8.dp),
                 ) {
-                    FolderIcon(group.apps, settings.iconSize.dp.dp, settings.themedIcons)
+                    // The group pours out of its icon, like a folder on the home screen.
+                    Box(Modifier.onPlaced { iconAt[0] = it }) { FolderIcon(group.apps, settings.iconSize.dp.dp, settings.themedIcons) }
                     Text(
                         group.name,
                         style = MaterialTheme.typography.labelMedium,

@@ -6,11 +6,6 @@ import android.graphics.Shader
 import android.os.Build
 import androidx.annotation.RequiresApi
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -114,13 +109,14 @@ fun AuroraBackdrop(modifier: Modifier = Modifier, strength: Float = 0.45f) {
     val colors = remember(cs.primary, cs.tertiary, cs.secondaryContainer) {
         listOf(cs.primary, cs.tertiary, cs.primaryContainer, cs.secondaryContainer)
     }
-    val t by rememberInfiniteTransition(label = "aurora").animateFloat(
-        initialValue = 0f,
-        targetValue = (2 * Math.PI).toFloat(),
-        animationSpec = infiniteRepeatable(tween(26_000, easing = LinearEasing), RepeatMode.Restart),
-        label = "aurora-t",
-    )
+    // Drifts for a few seconds after it appears, then holds still. A wash that never stops redraws the whole
+    // full-screen panel every frame (≈50% of a CPU core and a warm phone with the drawer just sitting open).
+    val drift = remember { Animatable(0f) }
+    LaunchedEffect(Unit) {
+        drift.animateTo(0.9f, tween(6_000, easing = androidx.compose.animation.core.FastOutSlowInEasing))
+    }
     Canvas(modifier.fillMaxSize()) {
+        val t = drift.value
         val w = size.width
         val h = size.height
         val blobs = listOf(

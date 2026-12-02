@@ -21,7 +21,20 @@ class SettingsActivity : ComponentActivity() {
         val initial = runCatching { runBlocking { prefs.settings.first() } }.getOrDefault(Settings())
         setContent {
             val settings by prefs.settings.collectAsStateWithLifecycle(initial)
-            KiteTheme(settings) { SettingsScreen(settings, onBack = ::finish) }
+            KiteTheme(settings) {
+                androidx.compose.runtime.CompositionLocalProvider(
+                    app.kite.launcher.ui.fluid.LocalFluid provides settings.fluidDesign,
+                    app.kite.launcher.ui.fluid.LocalPourIn provides androidx.compose.runtime.remember { app.kite.launcher.ui.fluid.PourIn() },
+                ) { SettingsScreen(settings, onBack = ::finish) }
+            }
         }
+    }
+
+    // Fluid dialogs pour out of the spot you tapped.
+    override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
+        if (ev.actionMasked == android.view.MotionEvent.ACTION_DOWN) {
+            app.kite.launcher.ui.fluid.FluidTouch.last = androidx.compose.ui.geometry.Offset(ev.rawX, ev.rawY)
+        }
+        return super.dispatchTouchEvent(ev)
     }
 }
