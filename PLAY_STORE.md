@@ -69,9 +69,11 @@ Full description draft:
 - **AI-generated content:** Fluid AI answers have a **Report** button, and Settings has
   "Report an AI response". Both open an in-app report dialog (reason + note) — Play requires reporting
   without leaving the app. **Set a report endpoint before uploading:** add
-  `aiReportUrl=https://...` to `~/.gradle/gradle.properties` (for example a Google Form's
-  `formResponse` URL whose fields are named `reason`, `note`, `question`, `answer`, `version`, or any
-  HTTPS endpoint accepting a form POST). Without it, the dialog falls back to the GitHub issue page.
+  `aiReportUrl=https://...` to `~/.gradle/gradle.properties` (any HTTPS endpoint accepting a form POST
+  with fields `reason`, `note`, `question`, `answer`, `version`). For a Google Form, use its
+  `.../formResponse` URL and map each field to the form's own question IDs with
+  `aiReportFields=reason=entry.111,note=entry.222,question=entry.333,answer=entry.444,version=entry.555`
+  (Google Forms ignores any other field names). Without a URL, the dialog falls back to the GitHub issue page.
 - **Ads:** No ads. **Target audience:** 13+ (not for children). **Content rating:** fill the
   questionnaire (no violence, no user-to-user communication).
 - **Data safety:** "No data collected" and "No data shared" are accurate for the developer, because

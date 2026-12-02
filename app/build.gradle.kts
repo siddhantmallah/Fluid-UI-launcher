@@ -17,12 +17,15 @@ android {
         minSdk = 26
         // Track the newest platform so the launcher opts into current behaviour (edge-to-edge, predictive back, ...).
         targetSdk = 37
-        versionCode = 7
-        versionName = "1.2.2"
+        versionCode = 8
+        versionName = "1.2.3"
         // Where in-app "Report AI response" sends reports (Play's AI-generated content policy). Set
         // aiReportUrl in gradle.properties or ~/.gradle/gradle.properties, e.g. a Google Form's formResponse URL
         // or any HTTPS endpoint that accepts a form POST. Empty: reports fall back to the issue tracker.
         buildConfigField("String", "AI_REPORT_URL", "\"${(project.findProperty("aiReportUrl") as String?).orEmpty()}\"")
+        // For a Google Form: which form field (entry.N) receives each report field, as
+        // aiReportFields=reason=entry.1,note=entry.2,question=entry.3,answer=entry.4,version=entry.5
+        buildConfigField("String", "AI_REPORT_FIELDS", "\"${(project.findProperty("aiReportFields") as String?).orEmpty()}\"")
     }
 
     // Google Play upload key, kept out of git: create keystore.properties in the project root with

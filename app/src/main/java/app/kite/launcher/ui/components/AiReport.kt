@@ -119,13 +119,18 @@ private suspend fun sendAiReport(context: Context, reason: String, note: String,
     return withContext(Dispatchers.IO) {
         runCatching {
             fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
+            // A Google Form only accepts its own field IDs (entry.123...); AI_REPORT_FIELDS maps ours onto them,
+            // e.g. "reason=entry.111,note=entry.222". Fields without a mapping keep their plain name.
+            val fieldNames = BuildConfig.AI_REPORT_FIELDS.split(',').mapNotNull { pair ->
+                pair.split('=', limit = 2).takeIf { it.size == 2 }?.let { it[0].trim() to it[1].trim() }
+            }.toMap()
             val body = listOf(
                 "reason" to reason,
                 "note" to note,
                 "question" to question.orEmpty(),
                 "answer" to answer.orEmpty(),
                 "version" to BuildConfig.VERSION_NAME,
-            ).joinToString("&") { (k, v) -> "${enc(k)}=${enc(v)}" }
+            ).joinToString("&") { (k, v) -> "${enc(fieldNames[k] ?: k)}=${enc(v)}" }
             val conn = URL(endpoint).openConnection() as HttpURLConnection
             conn.requestMethod = "POST"
             conn.connectTimeout = 10_000

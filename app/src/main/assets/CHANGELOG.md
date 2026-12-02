@@ -3,6 +3,9 @@
 Newest first. Each "## version — date" section is shown in "What's new" after updating, and
 scripts/release.ps1 prints it as the Play Store release notes (keep it under 500 characters).
 
+## 1.2.3 — 2026-12-02
+- Reporting a Fluid AI answer now sends it straight from the app, no browser or account needed.
+
 ## 1.2.2 — 2026-12-02
 - Place widgets exactly where you want: drag the frame, then tap Add here.
 - Drag apps out of a folder onto the home screen or the dock.
