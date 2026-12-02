@@ -1,7 +1,14 @@
-# Kite changelog
+# Fluid AI Launcher changelog
 
-Newest first. Each "## version — date" section is shown in Kite's "What's new" after updating, and is
-used as the GitHub release notes by scripts/release.ps1.
+Newest first. Each "## version — date" section is shown in "What's new" after updating, and
+scripts/release.ps1 prints it as the Play Store release notes (keep it under 500 characters).
+
+## 1.2.2 — 2026-12-02
+- Place widgets exactly where you want: drag the frame, then tap Add here.
+- Drag apps out of a folder onto the home screen or the dock.
+- Fluid AI names folders by what the apps have in common (like Shopping), never after one of the apps.
+- New Today cards start smaller; resize them for the hourly forecast.
+- Report a Fluid AI answer right from search or Settings.
 
 ## 1.2.1 — 2026-12-01
 - The app drawer's search pill is now compact clear glass, just like the home screen's Compact search bar.
