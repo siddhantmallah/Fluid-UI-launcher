@@ -192,7 +192,14 @@ private fun LauncherContent(vm: LauncherViewModel, onAddWidget: (AppWidgetProvid
     var searchOpen by rememberSaveable { mutableStateOf(false) }
     var menu by remember { mutableStateOf<MenuTarget?>(null) }
     var homeMenu by remember { mutableStateOf(false) }
+    val minute by app.kite.launcher.ui.home.rememberMinuteTicker()
+    val workNow = remember(minute, settings) { app.kite.launcher.system.WorkHours.isNow(settings) }
+    val focusAtWork = workNow && settings.workFocus
     var widgetPicker by remember { mutableStateOf(false) }
+    /** Package whose widgets the picker is showing (from the app's long-press menu), or null for all. */
+    var widgetPickerApp by remember { mutableStateOf<AppItem?>(null) }
+    /** App whose icon is being changed ("Icon" in the long-press menu). */
+    var iconFor by remember { mutableStateOf<AppItem?>(null) }
     var placing by remember { mutableStateOf<app.kite.launcher.ui.home.WidgetPlacementRequest?>(null) }
     // After "Add here", stay on that page while the new widget is saved (instead of the pager shrinking back).
     var placedPage by remember { mutableStateOf<Int?>(null) }
@@ -354,9 +361,11 @@ private fun LauncherContent(vm: LauncherViewModel, onAddWidget: (AppWidgetProvid
         }.distinctUntilChanged().collect { radius -> runCatching { w.setBackgroundBlurRadius(radius) } }
     }
     // Panels are see-through glass when the wallpaper can be blurred, solid otherwise (e.g. battery saver).
+    val glass = app.kite.launcher.ui.fluid.LocalGlass.current
     val panelAlpha = when {
         fluid && FluidSensors.bright -> 0.9f // direct sunlight: more solid glass, still readable
-        fluid && (blurOk || (drawsOwnWallpaper && Build.VERSION.SDK_INT >= 31)) -> 0.62f
+        fluid && (blurOk || (drawsOwnWallpaper && Build.VERSION.SDK_INT >= 31)) -> 0.62f * glass.panelScale
+        glass.on -> 0.97f * (0.55f + 0.45f * glass.panelScale)
         else -> 0.97f
     }
 
@@ -660,15 +669,22 @@ private fun LauncherContent(vm: LauncherViewModel, onAddWidget: (AppWidgetProvid
                 }
             },
             dragging = drag.active,
-            suggestions = if (settings.drawerSuggestions) suggestions.take(settings.drawerColumns) else emptyList(),
+            suggestions = if (settings.drawerSuggestions && !settings.quietMode) {
+                suggestions.filterNot { focusAtWork && app.kite.launcher.system.WorkHours.isDistracting(it) }.take(settings.drawerColumns)
+            } else {
+                emptyList()
+            },
             groups = drawerGroups,
+            defaultTab = if (workNow && profiles.any { it.kind == ProfileKind.Work }) ProfileKind.Work else ProfileKind.Personal,
+            hideDistracting = focusAtWork,
             onOpenGroup = { group, from ->
                 openGroupFrom = from
                 openGroupId = group.id
             },
             panelAlpha = panelAlpha,
             onAppDragStart = { app, root, size ->
-                actions.beginDrag(DragPayload.FromDrawer(app), root, Offset(size.width / 2, size.height / 2), size)
+                // Quiet mode hides the home grid, so there's nowhere to drop an app.
+                if (!settings.quietMode) actions.beginDrag(DragPayload.FromDrawer(app), root, Offset(size.width / 2, size.height / 2), size)
             },
             onAppDrag = actions::dragTo,
             onAppDragEnd = actions::endDrag,
@@ -851,6 +867,8 @@ private fun LauncherContent(vm: LauncherViewModel, onAddWidget: (AppWidgetProvid
                     onRename = { renaming = it },
                     onGroup = { groupPicker = it },
                     onDismiss = { if (menu == liquid) menu = null },
+                    onWidgets = { widgetPickerApp = it },
+                    onIcon = { iconFor = it },
                 )
             }
         }
@@ -866,7 +884,12 @@ private fun LauncherContent(vm: LauncherViewModel, onAddWidget: (AppWidgetProvid
             onRename = { renaming = it },
             onGroup = { groupPicker = it },
             onDismiss = { menu = null },
+            onWidgets = { widgetPickerApp = it },
+            onIcon = { iconFor = it },
         )
+    }
+    iconFor?.let { forApp ->
+        app.kite.launcher.ui.menu.ChangeIconSheet(forApp, vm, onDismiss = { iconFor = null })
     }
 
     groupPicker?.let { target ->
@@ -903,6 +926,11 @@ private fun LauncherContent(vm: LauncherViewModel, onAddWidget: (AppWidgetProvid
     val canUndoTidy by vm.canUndoTidy.collectAsStateWithLifecycle()
     if (homeMenu) {
         HomeMenuSheet(
+            quiet = settings.quietMode,
+            onQuiet = {
+                vm.putSetting(app.kite.launcher.data.Keys.quietMode, !settings.quietMode)
+                SystemActions.toast(context, if (settings.quietMode) "Quiet mode off" else "Quiet mode on · long-press home to leave")
+            },
             onWidgets = { widgetPicker = true },
             onDismiss = { homeMenu = false },
             onTidy = { vm.tidyUp() },
@@ -910,11 +938,15 @@ private fun LauncherContent(vm: LauncherViewModel, onAddWidget: (AppWidgetProvid
             onUndoTidy = { vm.undoTidy() },
         )
     }
-    if (widgetPicker) {
+    if (widgetPicker || widgetPickerApp != null) {
+        val forApp = widgetPickerApp
         WidgetPicker(
+            onlyApp = forApp?.let { it.entry.packageName to it.entry.user },
+            title = forApp?.let { "${it.label} widgets" } ?: "Widgets",
             spanOf = { info -> vm.widgets.span(info, geometry.cellWidth, geometry.cellHeight, settings.homeColumns, settings.homeRows) },
             onPickBuiltin = { type ->
                 widgetPicker = false
+                widgetPickerApp = null
                 val (w, h) = vm.builtinSize(type)
                 val label = when (type) {
                     ItemType.Today -> "Today"
@@ -925,9 +957,13 @@ private fun LauncherContent(vm: LauncherViewModel, onAddWidget: (AppWidgetProvid
             },
             onPick = { info, w, h ->
                 widgetPicker = false
+                widgetPickerApp = null
                 placing = app.kite.launcher.ui.home.WidgetPlacementRequest(info.loadLabel(context.packageManager), w, h, info = info)
             },
-            onDismiss = { widgetPicker = false },
+            onDismiss = {
+                widgetPicker = false
+                widgetPickerApp = null
+            },
         )
     }
     addAppsTo?.let { (kind, target) ->

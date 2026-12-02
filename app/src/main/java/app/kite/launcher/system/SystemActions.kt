@@ -42,6 +42,15 @@ object SystemActions {
         start(context, Intent(AlarmClock.ACTION_SHOW_ALARMS))
     }
 
+    fun openMusic(context: Context) {
+        start(context, Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_MUSIC))
+    }
+
+    fun openBatterySaver(context: Context) {
+        start(context, Intent(android.provider.Settings.ACTION_BATTERY_SAVER_SETTINGS)) ||
+            start(context, Intent(Intent.ACTION_POWER_USAGE_SUMMARY))
+    }
+
     fun openCalendar(context: Context) {
         val today = CalendarContract.CONTENT_URI.buildUpon()
             .appendPath("time").appendPath(System.currentTimeMillis().toString()).build()

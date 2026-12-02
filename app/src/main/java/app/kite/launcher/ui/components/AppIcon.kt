@@ -2,6 +2,7 @@ package app.kite.launcher.ui.components
 
 import android.content.pm.ShortcutInfo
 import androidx.compose.foundation.Image
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -38,6 +39,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -57,13 +59,34 @@ import app.kite.launcher.kite
 /** The chosen icon pack's package ("" = the apps' own icons). */
 val LocalIconPack = androidx.compose.runtime.staticCompositionLocalOf { "" }
 
+/** Pixel icon shape and "themed icons for every app", from Settings. */
+val LocalIconShape = androidx.compose.runtime.staticCompositionLocalOf { app.kite.launcher.data.IconShape.System }
+val LocalThemeAllIcons = androidx.compose.runtime.staticCompositionLocalOf { false }
+
+/** Built-in icon style and tone, and per-app icon choices ("Change icon"). */
+val LocalIconLook = androidx.compose.runtime.staticCompositionLocalOf { app.kite.launcher.data.IconLook.Original }
+val LocalIconTone = androidx.compose.runtime.staticCompositionLocalOf { app.kite.launcher.data.IconTone.Light }
+val LocalIconOverrides = androidx.compose.runtime.staticCompositionLocalOf { emptyMap<String, String>() }
+
+/** Quiet mode: icons in grey and no notification badges. */
+val LocalQuiet = androidx.compose.runtime.staticCompositionLocalOf { false }
+private val GreyFilter = androidx.compose.ui.graphics.ColorFilter.colorMatrix(androidx.compose.ui.graphics.ColorMatrix().apply { setToSaturation(0f) })
+
 @Composable
 fun rememberIconStyle(themed: Boolean): IconStyle {
     val cs = MaterialTheme.colorScheme
     val bg = cs.primaryContainer.toArgb()
     val fg = cs.onPrimaryContainer.toArgb()
     val pack = LocalIconPack.current
-    return remember(themed, bg, fg, pack) { IconStyle(themed, bg, fg, pack) }
+    val shape = LocalIconShape.current
+    val themeAll = LocalThemeAllIcons.current
+    val look = LocalIconLook.current
+    val dark = when (LocalIconTone.current) {
+        app.kite.launcher.data.IconTone.Light -> false
+        app.kite.launcher.data.IconTone.Dark -> true
+        app.kite.launcher.data.IconTone.Auto -> cs.background.luminance() < 0.5f
+    }
+    return remember(themed, bg, fg, pack, shape, themeAll, look, dark) { IconStyle(themed, bg, fg, pack, shape, themeAll, look, dark) }
 }
 
 @Composable
@@ -71,8 +94,9 @@ fun AppIcon(entry: AppEntry, size: Dp, themed: Boolean, modifier: Modifier = Mod
     val repo = LocalContext.current.kite.apps
     val px = with(LocalDensity.current) { size.roundToPx() }
     val style = rememberIconStyle(themed)
-    val bitmap by produceState(repo.cachedIcon(entry, px, style), entry.key, entry.info, px, style) {
-        value = repo.icon(entry, px, style)
+    val override = LocalIconOverrides.current[entry.key]
+    val bitmap by produceState(repo.cachedIcon(entry, px, style, override), entry.key, entry.info, px, style, override) {
+        value = repo.icon(entry, px, style, override)
     }
     IconImage(bitmap, size, modifier)
 }
@@ -91,7 +115,7 @@ fun ShortcutIcon(shortcut: ShortcutInfo, size: Dp, modifier: Modifier = Modifier
 private fun IconImage(bitmap: ImageBitmap?, size: Dp, modifier: Modifier) {
     Box(modifier.size(size), contentAlignment = Alignment.Center) {
         if (bitmap != null) {
-            Image(bitmap, contentDescription = null, modifier = Modifier.fillMaxSize())
+            Image(bitmap, contentDescription = null, modifier = Modifier.fillMaxSize(), colorFilter = if (LocalQuiet.current) GreyFilter else null)
         } else {
             Box(
                 Modifier
@@ -147,6 +171,7 @@ fun AppTile(
             .semantics(mergeDescendants = true) {
                 contentDescription = buildString {
                     append(app.label)
+                    if (app.locked) append(", locked")
                     if (suggested) append(", suggested app")
                     if (badge > 0) append(if (badge == 1) ", 1 notification" else ", $badge notifications")
                 }
@@ -171,7 +196,8 @@ fun AppTile(
         )
         Box(ring.graphicsLayer { scaleX = squish; scaleY = squish }, contentAlignment = Alignment.Center) {
             AppIcon(app.entry, if (suggested) iconSize - 8.dp else iconSize, themed, Modifier.onGloballyPositioned { iconCoords.value = it })
-            NotificationBadge(badge, iconSize, Modifier.align(Alignment.TopEnd).offset(x = 3.dp, y = (-3).dp))
+            if (!LocalQuiet.current) NotificationBadge(badge, iconSize, Modifier.align(Alignment.TopEnd).offset(x = 3.dp, y = (-3).dp))
+            if (app.locked) LockBadge(iconSize, Modifier.align(Alignment.BottomEnd).offset(x = 3.dp, y = 3.dp))
         }
         if (showLabel) {
             Text(
@@ -184,5 +210,26 @@ fun AppTile(
                 modifier = Modifier.padding(top = 6.dp, start = 2.dp, end = 2.dp),
             )
         }
+    }
+}
+
+/** Small padlock on a locked app's icon. */
+@Composable
+fun LockBadge(iconSize: Dp, modifier: Modifier = Modifier) {
+    val d = (iconSize * 0.36f).coerceIn(14.dp, 22.dp)
+    Box(
+        modifier
+            .size(d)
+            .clip(CircleShape)
+            .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape),
+        contentAlignment = Alignment.Center,
+    ) {
+        androidx.compose.material3.Icon(
+            androidx.compose.material.icons.Icons.Filled.Lock,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.size(d * 0.62f),
+        )
     }
 }

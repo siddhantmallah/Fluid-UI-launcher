@@ -22,6 +22,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.Process
 import android.os.UserHandle
+import app.kite.launcher.system.AppLock
 import android.os.UserManager
 import android.provider.MediaStore
 import android.util.LruCache
@@ -66,7 +67,18 @@ data class AppEntry(
 data class Profile(val user: UserHandle, val kind: ProfileKind, val quiet: Boolean)
 
 /** Colours for Material You themed icons (Android 13+). */
-data class IconStyle(val themed: Boolean, val background: Int, val foreground: Int, val pack: String = "")
+data class IconStyle(
+    val themed: Boolean,
+    val background: Int,
+    val foreground: Int,
+    val pack: String = "",
+    val shape: IconShape = IconShape.System,
+    /** Android 16: make themed icons for apps that don't ship one. */
+    val themeAll: Boolean = false,
+    val look: IconLook = IconLook.Original,
+    /** Put icons on dark tiles (Icon style -> Dark, or Match theme at night). */
+    val dark: Boolean = false,
+)
 
 /**
  * Talks to [LauncherApps] — the platform API every launcher uses — so work profiles,
@@ -206,7 +218,15 @@ class AppRepository(private val context: Context) {
 
     // ---- launching ---------------------------------------------------------------------------
 
-    fun launch(app: AppEntry, bounds: Rect?, options: Bundle?): Boolean = try {
+    /** Opens the app — after the app lock prompt when it's locked. */
+    fun launch(app: AppEntry, bounds: Rect?, options: Bundle?): Boolean {
+        val key = AppLock.keyFor(app)
+        if (!AppLock.isLocked(key)) return startApp(app, bounds, options)
+        AppLock.open(key, app.label) { startApp(app, bounds, options) }
+        return true
+    }
+
+    private fun startApp(app: AppEntry, bounds: Rect?, options: Bundle?): Boolean = try {
         launcherApps.startMainActivity(app.component, app.user, bounds, options)
         true
     } catch (e: Exception) {
@@ -252,8 +272,16 @@ class AppRepository(private val context: Context) {
         list
     }
 
-    fun startShortcut(shortcut: ShortcutInfo, bounds: Rect?): Boolean =
-        runCatching { launcherApps.startShortcut(shortcut, bounds, null) }.isSuccess
+    fun startShortcut(shortcut: ShortcutInfo, bounds: Rect?): Boolean {
+        val start = { runCatching { launcherApps.startShortcut(shortcut, bounds, null) }.isSuccess }
+        val key = AppLock.keyFor(shortcut.`package`, shortcut.userHandle)
+        if (!AppLock.isLocked(key)) return start()
+        AppLock.open(key, shortcut.shortLabel?.toString() ?: labelOf(shortcut.`package`, shortcut.userHandle)) { start() }
+        return true
+    }
+
+    private fun labelOf(packageName: String, user: UserHandle): String =
+        _apps.value.firstOrNull { it.packageName == packageName && it.user == user }?.label ?: packageName
 
     fun serialOf(user: UserHandle): Long = userManager.getSerialNumberForUser(user)
 
@@ -275,7 +303,11 @@ class AppRepository(private val context: Context) {
 
     fun startShortcut(item: HomeItem, bounds: Rect?): Boolean {
         val user = userOf(item.shortcutUserSerial) ?: return false
-        return runCatching { launcherApps.startShortcut(item.shortcutPackage, item.shortcutId, bounds, null, user) }.isSuccess
+        val start = { runCatching { launcherApps.startShortcut(item.shortcutPackage, item.shortcutId, bounds, null, user) }.isSuccess }
+        val key = AppLock.keyFor(item.shortcutPackage, item.shortcutUserSerial)
+        if (!AppLock.isLocked(key)) return start()
+        AppLock.open(key, labelOf(item.shortcutPackage, user)) { start() }
+        return true
     }
 
     private fun pinnedIds(packageName: String, user: UserHandle): List<String> {
@@ -307,23 +339,52 @@ class AppRepository(private val context: Context) {
 
     // ---- icons -----------------------------------------------------------------------------------
 
-    fun cachedIcon(app: AppEntry, sizePx: Int, style: IconStyle): ImageBitmap? = iconCache.get(iconKey(app, sizePx, style))
+    fun cachedIcon(app: AppEntry, sizePx: Int, style: IconStyle, override: String? = null): ImageBitmap? =
+        iconCache.get(iconKey(app, sizePx, style, override))
 
-    suspend fun icon(app: AppEntry, sizePx: Int, style: IconStyle): ImageBitmap = withContext(Dispatchers.IO) {
-        val key = iconKey(app, sizePx, style)
+    suspend fun icon(app: AppEntry, sizePx: Int, style: IconStyle, override: String? = null): ImageBitmap = withContext(Dispatchers.IO) {
+        val key = iconKey(app, sizePx, style, override)
         iconCache.get(key)?.let { return@withContext it }
-        renderIcon(app, sizePx, style).also { iconCache.put(key, it) }
+        renderIcon(app, sizePx, style, override).also { iconCache.put(key, it) }
     }
 
-    private fun iconKey(app: AppEntry, sizePx: Int, style: IconStyle) =
-        "${app.key}|$sizePx|${if (style.themed) "${style.background}:${style.foreground}" else "n"}|${style.pack}"
+    private fun iconKey(app: AppEntry, sizePx: Int, style: IconStyle, override: String?) =
+        "${app.key}|$sizePx|${if (style.themed) "${style.background}:${style.foreground}:${style.themeAll}" else "n"}|${style.pack}|${style.shape}|${style.look}|${style.dark}|$override"
 
-    private fun renderIcon(app: AppEntry, sizePx: Int, style: IconStyle): ImageBitmap {
+    /** Folder that holds photos people picked as app icons. */
+    val customIconDir: java.io.File get() = java.io.File(context.filesDir, "icons").apply { mkdirs() }
+
+    private fun renderIcon(app: AppEntry, sizePx: Int, style: IconStyle, override: String?): ImageBitmap {
+        // "Change icon": your own photo or a made icon replaces the app's icon entirely.
+        val custom: Drawable? = when {
+            override == null -> null
+            override.startsWith("photo:") -> runCatching {
+                android.graphics.BitmapFactory.decodeFile(java.io.File(customIconDir, override.removePrefix("photo:")).path)
+            }.getOrNull()?.let { IconLooks.photo(it, style.shape, sizePx) }
+            override.startsWith("make:") -> {
+                val parts = override.removePrefix("make:").split(':', limit = 2)
+                val color = parts.getOrNull(0)?.toLongOrNull()?.toInt() ?: 0xFF3D5AFE.toInt()
+                IconLooks.made(parts.getOrNull(1).orEmpty().ifBlank { app.label.take(1) }, color, style.shape, sizePx)
+            }
+            else -> null
+        }
+        if (custom != null) {
+            val badged = if (app.user != Process.myUserHandle()) pm.getUserBadgedIcon(custom, app.user) else custom
+            return badged.toBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888).asImageBitmap()
+        }
+        val look = override?.takeIf { it.startsWith("look:") }?.removePrefix("look:")
+            ?.let { runCatching { IconLook.valueOf(it) }.getOrNull() } ?: style.look
         val density = context.resources.displayMetrics.densityDpi
         // An icon pack's version wins; apps it doesn't cover keep their own (themed) icon.
         val packed = if (style.pack.isNotEmpty()) IconPacks.drawableFor(context, style.pack, app.component, density) else null
         var drawable: Drawable = packed ?: runCatching { app.info.getIcon(density) }.getOrNull() ?: pm.defaultActivityIcon
-        if (packed == null && style.themed && Build.VERSION.SDK_INT >= 33) drawable = themed(drawable, style) ?: drawable
+        if (packed == null && style.themed && Build.VERSION.SDK_INT >= 33) {
+            drawable = themed(drawable, style)
+                ?: (if (style.themeAll) IconShapes.autoThemed(drawable, style.background, style.foreground, context.resources) else null)
+                ?: drawable
+        }
+        // Icon pack icons keep their own art unless you picked a built-in style.
+        if (packed == null || look != IconLook.Original) drawable = IconLooks.render(drawable, look, style.shape, style.dark, sizePx)
         if (app.user != Process.myUserHandle()) drawable = pm.getUserBadgedIcon(drawable, app.user)
         return drawable.toBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888).asImageBitmap()
     }

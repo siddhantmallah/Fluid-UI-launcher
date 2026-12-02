@@ -75,6 +75,9 @@ fun WidgetPicker(
     onPickBuiltin: (ItemType) -> Unit,
     onPick: (AppWidgetProviderInfo, Int, Int) -> Unit,
     onDismiss: () -> Unit,
+    /** Only this app's widgets (Pixel's "Widgets" in the app's long-press menu). */
+    onlyApp: Pair<String, android.os.UserHandle>? = null,
+    title: String = "Widgets",
 ) {
     val context = LocalContext.current
     val kite = context.kite
@@ -86,6 +89,7 @@ fun WidgetPicker(
         value = withContext(Dispatchers.IO) {
             val appLabels = kite.apps.apps.value.associate { it.packageName to it.label }
             kite.widgets.providers()
+                .filter { onlyApp == null || (it.provider.packageName == onlyApp.first && it.profile == onlyApp.second) }
                 .groupBy { "${it.provider.packageName}#${it.profile.hashCode()}" }
                 .map { (key, list) ->
                     val pkg = list.first().provider.packageName
@@ -103,10 +107,11 @@ fun WidgetPicker(
 
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), modifier = Modifier.peakRefreshRate()) {
         Column(Modifier.fillMaxHeight(0.92f)) {
-            Text("Widgets", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(horizontal = 24.dp))
-            SearchField(query, { query = it }, Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
+            Text(title, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(horizontal = 24.dp))
+            if (onlyApp == null) SearchField(query, { query = it }, Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
+            else Spacer(Modifier.height(12.dp))
             LazyColumn(Modifier.weight(1f)) {
-                if (query.isBlank()) {
+                if (query.isBlank() && onlyApp == null) {
                     item("kite") {
                         Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("Fluid AI", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(start = 8.dp, bottom = 4.dp))
@@ -122,7 +127,7 @@ fun WidgetPicker(
                     }
                 }
                 items(shown, key = { it.key }) { group ->
-                    val open = expanded == group.key || query.isNotBlank()
+                    val open = expanded == group.key || query.isNotBlank() || onlyApp != null
                     Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
                         GroupHeader(group, open) { expanded = if (expanded == group.key) null else group.key }
                         if (open) {

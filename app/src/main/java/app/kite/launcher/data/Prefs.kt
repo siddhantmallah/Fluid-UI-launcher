@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -49,6 +50,28 @@ data class Settings(
     val showSearchBar: Boolean = true,
     val searchBarStyle: SearchBarStyle = SearchBarStyle.Glass,
     val iconPack: String = "",
+    val iconShape: IconShape = IconShape.System,
+    val iconLook: IconLook = IconLook.Original,
+    /** Liquid Glass: see-through glass panels everywhere; [glassAmount] 0..1 is how clear the glass is. */
+    val liquidGlass: Boolean = false,
+    /** App drawer shows apps in category sections (Social, Games, Money…) instead of one A–Z list. */
+    val drawerCategories: Boolean = false,
+    /** Quiet mode: a calm, minimal home (clock + a few app names) and grey icons everywhere. */
+    val quietMode: Boolean = false,
+    /** Volume panel style (needs the accessibility helper); System leaves Android's panel alone. */
+    val volumeStyle: app.kite.launcher.system.VolumeStyle = app.kite.launcher.system.VolumeStyle.System,
+    /** Work hours schedule; minutes after midnight, days as java.util.Calendar day numbers. */
+    val workHours: Boolean = false,
+    val workStart: Int = 9 * 60,
+    val workEnd: Int = 18 * 60,
+    val workDays: Set<Int> = setOf(2, 3, 4, 5, 6),
+    /** Pause work profile apps outside work hours and resume them when work starts. */
+    val workAutoPause: Boolean = true,
+    /** During work hours, hide games, video, shopping and social feeds from the drawer. */
+    val workFocus: Boolean = false,
+    val glassAmount: Float = 0.6f,
+    val iconTone: IconTone = IconTone.Light,
+    val themeAllIcons: Boolean = false,
     val motionSensors: Boolean = true,
     val dockSuggestions: Boolean = true,
     val weather: Boolean = false,
@@ -83,6 +106,10 @@ data class UserData(
     val homeSeeded: Boolean = false,
     val legacyFavorites: List<String> = emptyList(),
     val hidden: Set<String> = emptySet(),
+    /** App lock: "package#userSerial" of apps that need your fingerprint, face or PIN to open. */
+    val locked: Set<String> = emptySet(),
+    /** Per-app icon choices: app key -> "look:Pixel", "photo:<file>" or "make:<argb>:<text>". */
+    val iconOverrides: Map<String, String> = emptyMap(),
     val blockedSuggestions: Set<String> = emptySet(),
     val renamed: Map<String, String> = emptyMap(),
     val stats: Map<String, LaunchStat> = emptyMap(),
@@ -100,6 +127,24 @@ object Keys {
     val showSearchBar = booleanPreferencesKey("show_search_bar")
     val searchBarStyle = stringPreferencesKey("search_bar_style")
     val iconPack = stringPreferencesKey("icon_pack")
+    val iconShape = stringPreferencesKey("icon_shape")
+    val iconLook = stringPreferencesKey("icon_look")
+    val liquidGlass = booleanPreferencesKey("liquid_glass")
+    val drawerCategories = booleanPreferencesKey("drawer_categories")
+    val quietMode = booleanPreferencesKey("quiet_mode")
+    val volumeStyle = stringPreferencesKey("volume_style")
+    val workHours = booleanPreferencesKey("work_hours")
+    val workStart = intPreferencesKey("work_start")
+    val workEnd = intPreferencesKey("work_end")
+    val workDays = stringPreferencesKey("work_days")
+    val workAutoPause = booleanPreferencesKey("work_auto_pause")
+    val workFocus = booleanPreferencesKey("work_focus")
+    /** Last work-hours phase applied to the work profile ("in"/"out"), so a manual pause/resume sticks. */
+    val workPhase = stringPreferencesKey("work_phase")
+    val glassAmount = floatPreferencesKey("glass_amount")
+    val iconTone = stringPreferencesKey("icon_tone")
+    val iconOverrides = stringSetPreferencesKey("icon_overrides")
+    val themeAllIcons = booleanPreferencesKey("theme_all_icons")
     val motionSensors = booleanPreferencesKey("motion_sensors")
     val dockSuggestions = booleanPreferencesKey("dock_suggestions")
     val weather = booleanPreferencesKey("glance_weather")
@@ -128,6 +173,7 @@ object Keys {
     val homeSeeded = booleanPreferencesKey("home_seeded")
     val legacyFavorites = stringPreferencesKey("favorites")
     val hidden = stringSetPreferencesKey("hidden")
+    val locked = stringSetPreferencesKey("locked")
     val blockedSuggestions = stringSetPreferencesKey("blocked_suggestions")
     val renamed = stringSetPreferencesKey("renamed")
     val stats = stringSetPreferencesKey("stats")
@@ -153,6 +199,21 @@ class Prefs(context: Context) {
             showSearchBar = p[Keys.showSearchBar] ?: true,
             searchBarStyle = runCatching { SearchBarStyle.valueOf(p[Keys.searchBarStyle] ?: "") }.getOrDefault(SearchBarStyle.Glass),
             iconPack = p[Keys.iconPack] ?: "",
+            iconShape = p[Keys.iconShape].toEnum(IconShape.System),
+            iconLook = p[Keys.iconLook].toEnum(IconLook.Original),
+            liquidGlass = p[Keys.liquidGlass] ?: false,
+            drawerCategories = p[Keys.drawerCategories] ?: false,
+            quietMode = p[Keys.quietMode] ?: false,
+            volumeStyle = p[Keys.volumeStyle].toEnum(app.kite.launcher.system.VolumeStyle.System),
+            workHours = p[Keys.workHours] ?: false,
+            workStart = (p[Keys.workStart] ?: 9 * 60).coerceIn(0, 24 * 60 - 1),
+            workEnd = (p[Keys.workEnd] ?: 18 * 60).coerceIn(0, 24 * 60 - 1),
+            workDays = p[Keys.workDays]?.mapNotNull { it.digitToIntOrNull() }?.toSet() ?: setOf(2, 3, 4, 5, 6),
+            workAutoPause = p[Keys.workAutoPause] ?: true,
+            workFocus = p[Keys.workFocus] ?: false,
+            glassAmount = (p[Keys.glassAmount] ?: 0.6f).coerceIn(0f, 1f),
+            iconTone = p[Keys.iconTone].toEnum(IconTone.Light),
+            themeAllIcons = p[Keys.themeAllIcons] ?: false,
             motionSensors = p[Keys.motionSensors] ?: true,
             dockSuggestions = p[Keys.dockSuggestions] ?: true,
             weather = p[Keys.weather] ?: false,
@@ -187,6 +248,11 @@ class Prefs(context: Context) {
             homeSeeded = p[Keys.homeSeeded] ?: false,
             legacyFavorites = p[Keys.legacyFavorites]?.split('\n')?.filter { it.isNotBlank() }.orEmpty(),
             hidden = p[Keys.hidden].orEmpty(),
+            locked = p[Keys.locked].orEmpty(),
+            iconOverrides = p[Keys.iconOverrides].orEmpty().mapNotNull { entry ->
+                val parts = entry.split('\t', limit = 2)
+                if (parts.size == 2) parts[0] to parts[1] else null
+            }.toMap(),
             blockedSuggestions = p[Keys.blockedSuggestions].orEmpty(),
             renamed = p[Keys.renamed].orEmpty().mapNotNull { entry ->
                 val parts = entry.split('\t', limit = 2)
@@ -241,6 +307,22 @@ class Prefs(context: Context) {
         store.edit {
             val current = it[Keys.hidden].orEmpty()
             it[Keys.hidden] = if (hidden) current + key else current - key
+        }
+    }
+
+    suspend fun workPhase(): String? = store.data.first()[Keys.workPhase]
+
+    suspend fun setIconOverride(key: String, spec: String?) {
+        store.edit {
+            val rest = it[Keys.iconOverrides].orEmpty().filterNot { e -> e.startsWith("$key\t") }.toSet()
+            it[Keys.iconOverrides] = if (spec == null) rest else rest + "$key\t$spec"
+        }
+    }
+
+    suspend fun setLocked(lockKey: String, locked: Boolean) {
+        store.edit {
+            val current = it[Keys.locked].orEmpty()
+            it[Keys.locked] = if (locked) current + lockKey else current - lockKey
         }
     }
 

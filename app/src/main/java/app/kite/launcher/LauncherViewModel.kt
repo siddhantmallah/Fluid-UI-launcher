@@ -5,6 +5,7 @@ import app.kite.launcher.data.dockFolderName
 import app.kite.launcher.data.isDockFolder
 import app.kite.launcher.data.dockFolderKey
 import android.app.Application
+import app.kite.launcher.system.AppLock
 import android.os.Process
 import android.widget.Toast
 import androidx.lifecycle.AndroidViewModel
@@ -45,9 +46,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.Collator
 
-/** An app as the user sees it: with their custom name and hidden flag applied. */
-data class AppItem(val entry: AppEntry, val label: String, val hidden: Boolean) {
+/** An app as the user sees it: with their custom name, hidden and locked flags applied. */
+data class AppItem(val entry: AppEntry, val label: String, val hidden: Boolean, val locked: Boolean = false) {
     val key: String get() = entry.key
+    val lockKey: String get() = AppLock.keyFor(entry)
 }
 
 /** A home-grid item with its app resolved (null for widgets and built-ins). */
@@ -67,7 +69,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     val apps: StateFlow<List<AppItem>> = combine(repo.apps, userData) { list, data ->
         val collator = Collator.getInstance()
-        list.map { AppItem(it, data.renamed[it.key] ?: it.label, it.key in data.hidden) }
+        list.map { AppItem(it, data.renamed[it.key] ?: it.label, it.key in data.hidden, AppLock.keyFor(it) in data.locked) }
             .sortedWith(compareBy(collator) { it.label })
     }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
@@ -141,6 +143,22 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         // Fluid AI follows its setting; status is re-checked whenever it changes.
         viewModelScope.launch {
             settings.map { it.aiEnabled }.distinctUntilChanged().collect { KiteAI.enabled = it }
+        }
+        // Work hours: pause work apps when the workday ends and resume them when it starts. Only acts when
+        // the phase changes over, so pausing or resuming by hand in between sticks.
+        viewModelScope.launch {
+            while (true) {
+                val s = settings.value
+                if (s.workHours && s.workAutoPause) {
+                    val phase = if (app.kite.launcher.system.WorkHours.isNow(s)) "in" else "out"
+                    if (phase != prefs.workPhase()) {
+                        val work = repo.profiles.value.filter { it.kind == ProfileKind.Work }
+                        work.forEach { p -> if (p.quiet != (phase == "out")) repo.setQuietMode(p.user, phase == "out") }
+                        prefs.put(app.kite.launcher.data.Keys.workPhase, phase)
+                    }
+                }
+                kotlinx.coroutines.delay(30_000)
+            }
         }
     }
 
@@ -688,6 +706,29 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     // ---- per-app actions ------------------------------------------------------------------------
 
     fun setHidden(app: AppItem, hidden: Boolean) = viewModelScope.launch { prefs.setHidden(app.key, hidden) }
+
+    fun setIconOverride(app: AppItem, spec: String?) = viewModelScope.launch { prefs.setIconOverride(app.key, spec) }
+
+    fun setLocked(app: AppItem, locked: Boolean) = viewModelScope.launch { prefs.setLocked(app.lockKey, locked) }
+
+    /** Long-press "Lock" / "Unlock": locking is instant; removing a lock asks for your fingerprint, face or PIN first. */
+    fun toggleLock(app: AppItem) {
+        val context = getApplication<Application>()
+        when {
+            app.locked -> AppLock.confirm("Remove lock from ${app.label}") { ok ->
+                if (ok) {
+                    setLocked(app, false)
+                    toast("${app.label} is unlocked")
+                }
+            }
+            !AppLock.canLock(context) ->
+                toast("Set a screen lock (PIN, pattern or password) first to lock apps")
+            else -> {
+                setLocked(app, true)
+                toast("${app.label} is locked")
+            }
+        }
+    }
 
     fun rename(app: AppItem, label: String?) = viewModelScope.launch {
         prefs.rename(app.key, label?.takeIf { it.isNotBlank() && it != app.entry.label })

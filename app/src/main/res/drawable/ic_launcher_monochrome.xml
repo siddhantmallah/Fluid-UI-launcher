@@ -1,18 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Themed-icon silhouette: the drop with the sparkle cut out, and the breakaway droplet. -->
+<!-- Themed icon: the otter's silhouette with eyes and nose cut out. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
+    <path android:fillColor="#FFFFFFFF" android:pathData="M23.6,49a4.8,4.8 0,1 1,9.6 0a4.8,4.8 0,1 1,-9.6 0Z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M74.8,49a4.8,4.8 0,1 1,9.6 0a4.8,4.8 0,1 1,-9.6 0Z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M31,76L77,76C78,80 78.6,84 79,88L29,88C29.4,84 30,80 31,76Z" />
     <path
         android:fillColor="#FFFFFFFF"
         android:fillType="evenOdd"
-        android:pathData="M54,29C54,29 74,49 74,61A20,20 0,1 1,34 61C34,49 54,29 54,29Z M56,50.5Q57.4,60.8 67,62.5Q57.4,64.2 56,74.5Q54.6,64.2 45,62.5Q54.6,60.8 56,50.5Z" />
-    <path
-        android:fillColor="#FFFFFFFF"
-        android:pathData="M70.5,36.5m-5.5,0a5.5,5.5 0,1 1,11 0a5.5,5.5 0,1 1,-11 0" />
-    <path
-        android:fillColor="#FFFFFFFF"
-        android:pathData="M61.6,38.2Q65.2,40.6 65.4,37.6L68.4,41.6Q65.8,41.4 66.2,44.6Z" />
+        android:pathData="M24,60C24,47 37,40 54,40C71,40 84,47 84,60C84,72 71,79.5 54,79.5C37,79.5 24,72 24,60Z M38.6,55a3.4,3.4 0,1 0,6.8 0a3.4,3.4 0,1 0,-6.8 0Z M62.6,55a3.4,3.4 0,1 0,6.8 0a3.4,3.4 0,1 0,-6.8 0Z M48.6,61.8C48.6,59.6 59.4,59.6 59.4,61.8C59.4,63.9 56.2,65.8 54,65.8C51.8,65.8 48.6,63.9 48.6,61.8Z" />
 </vector>

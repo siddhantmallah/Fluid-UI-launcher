@@ -50,7 +50,17 @@ class MainActivity : ComponentActivity() {
         })
         setContent {
             val settings by vm.settings.collectAsStateWithLifecycle()
-            CompositionLocalProvider(LocalIconPack provides settings.iconPack) {
+            val userData by vm.userData.collectAsStateWithLifecycle()
+            CompositionLocalProvider(
+                LocalIconPack provides settings.iconPack,
+                app.kite.launcher.ui.components.LocalIconShape provides settings.iconShape,
+                app.kite.launcher.ui.components.LocalThemeAllIcons provides settings.themeAllIcons,
+                app.kite.launcher.ui.components.LocalIconLook provides settings.iconLook,
+                app.kite.launcher.ui.components.LocalIconTone provides settings.iconTone,
+                app.kite.launcher.ui.components.LocalIconOverrides provides userData.iconOverrides,
+                app.kite.launcher.ui.components.LocalQuiet provides settings.quietMode,
+                app.kite.launcher.ui.fluid.LocalGlass provides app.kite.launcher.ui.fluid.GlassLook(settings.liquidGlass, settings.glassAmount),
+            ) {
                 LauncherRoot(vm, onAddWidget = ::addWidget)
             }
         }
@@ -143,6 +153,7 @@ class MainActivity : ComponentActivity() {
     @Suppress("DEPRECATION")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (app.kite.launcher.system.AppLock.onActivityResult(requestCode, resultCode)) return
         if (requestCode != REQUEST_CONFIGURE) return
         val p = pending ?: return
         if (resultCode == RESULT_OK) place(p) else cancelPending()

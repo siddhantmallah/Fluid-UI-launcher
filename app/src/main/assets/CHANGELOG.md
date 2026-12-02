@@ -3,6 +3,16 @@
 Newest first. Each "## version — date" section is shown in "What's new" after updating, and
 scripts/release.ps1 prints it as the Play Store release notes (keep it under 500 characters).
 
+## 1.2.5 — 2026-12-02
+- App lock: long-press an app → Lock. Opens with fingerprint, face or PIN.
+- Icon styles: iOS, 3D, Pixel or ASCII, light or dark. Change any app's icon or make your own.
+- Pixel icon shapes, and themed icons for every app.
+- Liquid Glass, with a clarity slider.
+- Volume panels in iOS, Pixel, One UI and more styles.
+- Quiet mode, Work hours and drawer categories.
+- At a Glance: join meetings, headphone and battery tips.
+- Widgets in the long-press menu. New otter icon, fresh Settings.
+
 ## 1.2.4 — 2026-12-02
 - More fluid: drawer rows flow in, the A–Z letter swells out as a drop, profile tabs share a liquid pill.
 - Dialogs pour out from your tap; Settings rows flow in; switches have a liquid thumb.

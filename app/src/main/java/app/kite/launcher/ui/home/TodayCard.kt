@@ -124,7 +124,7 @@ fun TodayCard(settings: Settings, modifier: Modifier = Modifier) {
     // Which apps are waiting (names + counts only — never notification text) so the briefing can mention it.
     val byApp by kite.notifications.byApp.collectAsStateWithLifecycle()
     val waiting = remember(byApp) {
-        byApp.values.filter { it.isNotEmpty() }.sortedByDescending { it.size }.take(3).mapNotNull { list ->
+        byApp.values.filter { it.isNotEmpty() && !app.kite.launcher.system.AppLock.isLocked(it.first().packageName, it.first().user) }.sortedByDescending { it.size }.take(3).mapNotNull { list ->
             val pkg = list.first().packageName
             runCatching { context.packageManager.getApplicationLabel(context.packageManager.getApplicationInfo(pkg, 0)).toString() }.getOrNull()
                 ?.let { "$it (${list.size})" }

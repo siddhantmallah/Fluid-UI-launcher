@@ -41,7 +41,9 @@ Updates come from Google Play; the app itself never downloads or installs anythi
 - **Notification access** — dots, Now playing and summaries. Optional.
 - **Usage access** — smarter app suggestions. Optional.
 - **Accessibility service ("Fluid AI gestures")** — used **only** to lock the screen when you double-tap
-  the home screen and to open the notification shade when you swipe down. It cannot and does not read
+  the home screen, to open the notification shade when you swipe down and, if you pick a volume panel
+  style, to show that panel when you press the volume keys (it handles only the volume keys and ignores
+  every other key). It cannot and does not read
   your screen content, and it does not collect or share any data. Optional, off until you turn it on.
 - **Set wallpaper, Alarms, Expand status bar, Delete packages, Hidden profiles (Private Space)** —
   launcher features you start yourself.

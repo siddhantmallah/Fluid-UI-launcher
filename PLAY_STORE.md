@@ -56,8 +56,11 @@ Full description draft:
 
 ## 3. Policy declarations (App content)
 
-- **Accessibility API:** declare it. Purpose: lock screen on double-tap and open the notification
-  shade (launcher gestures). The service has `canRetrieveWindowContent=false` and
+- **Accessibility API:** declare it. Purpose: lock screen on double-tap, open the notification
+  shade (launcher gestures) and, since 1.2.5, custom volume panels: with a volume panel style picked, the
+  service filters key events (`canRequestFilterKeyEvents=true`, the flag is only requested while a style is
+  picked), acts on the volume keys only and passes every other key through. Update the declaration and
+  video for 1.2.5: Settings → Volume panel → pick a style → press volume keys. The service has `canRetrieveWindowContent=false` and
   `isAccessibilityTool=false`; the app shows a prominent disclosure (`AccessibilityDisclosure`) with an
   "Agree & continue" button before opening Accessibility settings. Play asks for a short video showing
   the disclosure and the feature — record: double-tap home → disclosure → enable → double-tap locks.

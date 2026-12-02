@@ -158,6 +158,11 @@ class Widgets(private val context: Context) {
             .filter { it.widgetCategory and AppWidgetProviderInfo.WIDGET_CATEGORY_HOME_SCREEN != 0 }
     }
 
+    /** Pixel's "Widgets" in an app's long-press menu shows only when the app has home screen widgets. */
+    fun hasWidgets(packageName: String, user: android.os.UserHandle): Boolean = runCatching {
+        manager.getInstalledProvidersForPackage(packageName, user).any { it.widgetCategory and AppWidgetProviderInfo.WIDGET_CATEGORY_HOME_SCREEN != 0 }
+    }.getOrDefault(false)
+
     fun updateSize(id: Int, widthDp: Float, heightDp: Float) {
         val options = Bundle().apply {
             putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, widthDp.toInt())

@@ -9,7 +9,20 @@ import android.provider.CalendarContract
 import androidx.core.content.ContextCompat
 import app.kite.launcher.system.SystemActions
 
-data class AgendaEvent(val id: Long, val title: String, val begin: Long, val end: Long, val location: String?) {
+data class AgendaEvent(
+    val id: Long,
+    val title: String,
+    val begin: Long,
+    val end: Long,
+    val location: String?,
+    /** Video call link found in the location or notes (Meet, Zoom, Teams, Webex…). */
+    val joinUrl: String? = null,
+) {
+    fun join(context: Context) {
+        val url = joinUrl ?: return open(context)
+        SystemActions.start(context, Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+
     fun open(context: Context) {
         val intent = Intent(Intent.ACTION_VIEW, ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, id))
             .putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, begin)
@@ -20,6 +33,18 @@ data class AgendaEvent(val id: Long, val title: String, val begin: Long, val end
 
 /** Next timed calendar event (today, not declined) for At a Glance. */
 object Agenda {
+    private val meetingLink = Regex(
+        "https?://(?:[a-z0-9-]+\\.)*(?:meet\\.google\\.com|zoom\\.us|zoom\\.com|teams\\.microsoft\\.com|teams\\.live\\.com|webex\\.com|whereby\\.com|meet\\.jit\\.si|chime\\.aws|gotomeeting\\.com|bluejeans\\.com)/[^\\s<>\"')]*",
+        RegexOption.IGNORE_CASE,
+    )
+
+    /** Builds an event, pulling a video call link out of the location or notes. A link isn't a place to drive to. */
+    private fun event(id: Long, title: String, begin: Long, end: Long, location: String?, notes: String?): AgendaEvent {
+        val join = meetingLink.find(location.orEmpty())?.value ?: meetingLink.find(notes.orEmpty())?.value
+        val place = location?.takeIf { it.isNotBlank() && meetingLink.find(it) == null && !it.startsWith("http") }
+        return AgendaEvent(id, title, begin, end, place, join?.trimEnd('.', ','))
+    }
+
     fun hasPermission(context: Context) =
         ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CALENDAR) == PackageManager.PERMISSION_GRANTED
 
@@ -43,6 +68,7 @@ object Agenda {
             CalendarContract.Instances.BEGIN,
             CalendarContract.Instances.END,
             CalendarContract.Instances.EVENT_LOCATION,
+            CalendarContract.Instances.DESCRIPTION,
         )
         val selection = "${CalendarContract.Instances.ALL_DAY} = 0 AND ${CalendarContract.Instances.END} > ? AND " +
             "${CalendarContract.Instances.BEGIN} < ? AND " +
@@ -53,7 +79,7 @@ object Agenda {
             context.contentResolver.query(uri, projection, selection, arrayOf(now.toString(), until.toString()), "${CalendarContract.Instances.BEGIN} ASC")?.use { c ->
                 while (c.moveToNext() && list.size < limit) {
                     val title = c.getString(1)?.takeIf { it.isNotBlank() } ?: continue
-                    list += AgendaEvent(c.getLong(0), title, c.getLong(2), c.getLong(3), c.getString(4)?.takeIf { it.isNotBlank() })
+                    list += event(c.getLong(0), title, c.getLong(2), c.getLong(3), c.getString(4), c.getString(5))
                 }
             }
         }
@@ -73,6 +99,7 @@ object Agenda {
             CalendarContract.Instances.BEGIN,
             CalendarContract.Instances.END,
             CalendarContract.Instances.EVENT_LOCATION,
+            CalendarContract.Instances.DESCRIPTION,
         )
         val selection = "${CalendarContract.Instances.ALL_DAY} = 0 AND ${CalendarContract.Instances.END} > ? AND " +
             "${CalendarContract.Instances.SELF_ATTENDEE_STATUS} != ${CalendarContract.Attendees.ATTENDEE_STATUS_DECLINED} AND " +
@@ -81,7 +108,7 @@ object Agenda {
             context.contentResolver.query(uri, projection, selection, arrayOf(now.toString()), "${CalendarContract.Instances.BEGIN} ASC")?.use { c ->
                 while (c.moveToNext()) {
                     val title = c.getString(1)?.takeIf { it.isNotBlank() } ?: continue
-                    return@use AgendaEvent(c.getLong(0), title, c.getLong(2), c.getLong(3), c.getString(4)?.takeIf { it.isNotBlank() })
+                    return@use event(c.getLong(0), title, c.getLong(2), c.getLong(3), c.getString(4), c.getString(5))
                 }
                 null
             }

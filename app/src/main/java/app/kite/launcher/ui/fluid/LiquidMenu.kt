@@ -95,6 +95,8 @@ fun LiquidAppMenu(
     onRename: (AppItem) -> Unit,
     onGroup: (MenuTarget) -> Unit,
     onDismiss: () -> Unit,
+    onWidgets: ((AppItem) -> Unit)? = null,
+    onIcon: ((AppItem) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val kite = context.kite
@@ -106,7 +108,8 @@ fun LiquidAppMenu(
 
     val shortcuts by produceState(emptyList<ShortcutInfo>(), app.key) { value = kite.apps.shortcutsFor(app.entry) }
     val allNotifications by kite.notifications.byApp.collectAsStateWithLifecycle()
-    val appNotifications = allNotifications[kite.notifications.keyOf(app.entry.packageName, app.entry.user)].orEmpty()
+    // A locked app's notifications (and their AI digest) stay out of the menu.
+    val appNotifications = if (app.locked) emptyList() else allNotifications[kite.notifications.keyOf(app.entry.packageName, app.entry.user)].orEmpty()
     val notifications = appNotifications.take(2)
     // Fluid AI: two or more notifications get a one-line on-device digest at the top.
     val aiStatus by KiteAI.status.collectAsStateWithLifecycle()
@@ -118,7 +121,12 @@ fun LiquidAppMenu(
             null
         }
     }
-    val actions = remember(target) { menuActions(target, vm, onRename, onGroup) }
+    val actions = remember(target) { menuActions(target, vm, onRename, onGroup, onWidgets, onIcon) }
+    // At most five bubbles per row so every label stays readable; eight actions become two rows of four.
+    val actionRows = remember(actions) {
+        val rows = (actions.size + 4) / 5
+        if (rows <= 1) listOf(actions) else actions.chunked((actions.size + rows - 1) / rows)
+    }
 
     LaunchedEffect(Unit) { progress.animateTo(1f, spring(dampingRatio = 0.68f, stiffness = 260f)) }
 
@@ -147,7 +155,7 @@ fun LiquidAppMenu(
 
         // Fixed row heights keep the shape known up front, so the goo can animate before content measures.
         val contentH = with(density) {
-            var h = MenuPadding * 2 + ActionRowHeight
+            var h = MenuPadding * 2 + ActionRowHeight * actionRows.size
             if (showDigest) h += SectionGap + DigestRowHeight
             if (notifications.isNotEmpty()) h += SectionGap + NotificationRowHeight * notifications.size
             if (shortcuts.isNotEmpty()) h += SectionGap + ShortcutRowHeight * shortcuts.size
@@ -210,15 +218,19 @@ fun LiquidAppMenu(
         ) {
             Column(Modifier.padding(MenuPadding)) {
                 var row = 0
-                StaggerRow(progress.value, row++) {
-                    Row(
-                        horizontalArrangement = Arrangement.SpaceEvenly,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(ActionRowHeight),
-                    ) {
-                        actions.forEach { a ->
-                            ActionBubble(a.icon, a.label, onGlass, darkGlass, Modifier.weight(1f)) { close { a.run() } }
+                actionRows.forEach { rowActions ->
+                    StaggerRow(progress.value, row++) {
+                        Row(
+                            horizontalArrangement = Arrangement.SpaceEvenly,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(ActionRowHeight),
+                        ) {
+                            rowActions.forEach { a ->
+                                ActionBubble(a.icon, a.label, onGlass, darkGlass, Modifier.weight(1f)) { close { a.run() } }
+                            }
+                            // Keep a short last row's bubbles the same width as the row above.
+                            repeat(actionRows.first().size - rowActions.size) { Box(Modifier.weight(1f)) }
                         }
                     }
                 }

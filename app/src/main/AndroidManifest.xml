@@ -17,6 +17,8 @@
     <!-- Optional At a Glance extras (each off until you turn it on in Settings): -->
     <!-- weather from Open-Meteo using your approximate location, -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- App lock: fingerprint / face before opening a locked app. -->
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
     <!-- Moving wallpaper: the picked photo also becomes the system wallpaper. -->
     <uses-permission android:name="android.permission.SET_WALLPAPER" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
@@ -176,7 +178,7 @@
             </intent-filter>
         </service>
 
-        <!-- Optional helper, used only for double-tap-to-lock and opening the notification shade. -->
+        <!-- Optional helper, used only for double-tap-to-lock, opening the notification shade and custom volume panels. -->
         <service
             android:name=".system.KiteAccessibilityService"
             android:exported="true"

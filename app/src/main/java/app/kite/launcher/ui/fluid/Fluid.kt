@@ -22,6 +22,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.composed
+import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
@@ -50,11 +52,28 @@ object HomePressPoint {
     @Volatile var last: Offset? = null
 }
 
+/** Liquid Glass setting: when [on], glass surfaces get clearer and brighter-rimmed as [amount] (0..1) rises. */
+data class GlassLook(val on: Boolean = false, val amount: Float = 0.6f) {
+    /** How much of a surface's own fill to keep: 1 = as designed, lower = clearer glass. */
+    val fillScale: Float get() = if (on) 1.25f - 0.9f * amount else 1f
+    val rimScale: Float get() = if (on) 0.8f + 0.9f * amount else 1f
+    /** Opacity multiplier for big panels (drawer, settings) in glass mode. */
+    val panelScale: Float get() = if (on) 1f - 0.62f * amount else 1f
+}
+
+val LocalGlass = androidx.compose.runtime.staticCompositionLocalOf { GlassLook() }
+
 /**
  * Frosted "liquid glass": a translucent fill that's brighter at the top, a soft specular highlight in the
  * top-left corner, and a bright-to-faint rim — the look of the glass pills in the reference design.
  */
 fun Modifier.liquidGlass(shape: Shape, tint: Color = Color.White, fill: Float = 0.2f, rim: Float = 0.55f): Modifier =
+    composed {
+        val glass = LocalGlass.current
+        glassLayers(shape, tint, (fill * glass.fillScale).coerceIn(0f, 1f), (rim * glass.rimScale).coerceIn(0f, 1f), glass.on && glass.amount > 0.35f)
+    }
+
+private fun Modifier.glassLayers(shape: Shape, tint: Color, fill: Float, rim: Float, refraction: Boolean): Modifier =
     this
         .clip(shape)
         .background(Brush.verticalGradient(listOf(tint.copy(alpha = (fill * 1.3f).coerceAtMost(1f)), tint.copy(alpha = fill * 0.65f))), shape)
@@ -79,6 +98,23 @@ fun Modifier.liquidGlass(shape: Shape, tint: Color = Color.White, fill: Float = 
             ),
             shape,
         )
+        .then(
+            // Liquid Glass: a second, inner light line where real glass bends the light at its edge.
+            if (refraction) {
+                Modifier.drawBehind {
+                    val o = outline(shape)
+                    drawOutlineStroke(o, Color.White.copy(alpha = 0.16f * rim), 3.dp.toPx())
+                }
+            } else {
+                Modifier
+            },
+        )
+
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.outline(shape: Shape) = shape.createOutline(size, layoutDirection, this)
+
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawOutlineStroke(o: androidx.compose.ui.graphics.Outline, color: Color, width: Float) {
+    drawOutline(o, color, style = androidx.compose.ui.graphics.drawscope.Stroke(width))
+}
 
 /**
  * The "gooey" metaball effect: blur the shapes, then snap alpha back to hard edges. Shapes that come close

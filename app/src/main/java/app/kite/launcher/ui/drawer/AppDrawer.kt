@@ -116,6 +116,10 @@ fun AppDrawer(
     dragging: Boolean,
     suggestions: List<AppItem>,
     groups: List<DrawerGroup>,
+    /** Tab the drawer opens on (Work during work hours). */
+    defaultTab: ProfileKind = ProfileKind.Personal,
+    /** Focus at work: hide distracting apps unless you search for them. */
+    hideDistracting: Boolean = false,
     onOpenGroup: (DrawerGroup, Rect?) -> Unit,
     panelAlpha: Float,
     onAppDragStart: (AppItem, Offset, Size) -> Unit,
@@ -125,7 +129,7 @@ fun AppDrawer(
 ) {
     val visible by remember { derivedStateOf { controller.progress > 0f } }
     var query by remember { mutableStateOf("") }
-    var selected by remember { mutableStateOf(ProfileKind.Personal) }
+    var selected by remember { mutableStateOf(defaultTab) }
     val gridState = rememberLazyGridState()
     val focusManager = LocalFocusManager.current
     var searchFocused by remember { mutableStateOf(false) }
@@ -152,7 +156,7 @@ fun AppDrawer(
     LaunchedEffect(visible, dragging) {
         if (!visible && !dragging) {
             query = ""
-            selected = ProfileKind.Personal
+            selected = defaultTab
             focusManager.clearFocus()
             gridState.scrollToItem(0)
         }
@@ -160,16 +164,29 @@ fun AppDrawer(
 
     val profile = profiles.firstOrNull { it.kind == selected }
     val locked = profile != null && profile.quiet && profile.kind == ProfileKind.Private
-    val shown = remember(apps, query, selected, locked) {
+    val focusHidden = remember(apps, selected, hideDistracting) {
+        if (!hideDistracting) emptySet() else apps.filter { it.entry.profile == selected && app.kite.launcher.system.WorkHours.isDistracting(it) }.map { it.key }.toSet()
+    }
+    val shown = remember(apps, query, selected, locked, focusHidden) {
         val base = if (locked) emptyList() else apps.filter { it.entry.profile == selected }
-        if (query.isBlank()) base else Matcher.rank(base, query, label = { it.label })
+        if (query.isBlank()) base.filter { it.key !in focusHidden } else Matcher.rank(base, query, label = { it.label })
     }
     // Pixel-style "suggested apps" row above the A–Z list.
     val topRow = if (query.isBlank() && selected == ProfileKind.Personal) suggestions else emptyList()
-    val groupRow = if (query.isBlank() && selected == ProfileKind.Personal) groups else emptyList()
+    // Optional category sections (Settings → App drawer → Categories) replace the A–Z list and the groups row.
+    val categorized = settings.drawerCategories && query.isBlank() && !locked
+    val sections = remember(shown, categorized) {
+        if (!categorized) {
+            emptyList()
+        } else {
+            shown.groupBy { app.kite.launcher.AppGroups.categoryOf(it) ?: "Other" }.toList()
+                .sortedWith(compareBy<Pair<String, List<AppItem>>> { it.first == "Other" }.thenBy { it.first })
+        }
+    }
+    val groupRow = if (query.isBlank() && selected == ProfileKind.Personal && !categorized) groups else emptyList()
     val offset = (if (topRow.isEmpty()) 0 else topRow.size + 1) + (if (groupRow.isEmpty()) 0 else 1)
-    val letterIndex = remember(shown, query, offset) {
-        if (query.isNotBlank()) emptyMap()
+    val letterIndex = remember(shown, query, offset, categorized) {
+        if (query.isNotBlank() || categorized) emptyMap()
         else buildMap { shown.forEachIndexed { i, app -> putIfAbsent(sectionLetter(app.label), i + offset) } }
     }
 
@@ -233,6 +250,15 @@ fun AppDrawer(
             }
 
             if (profile != null && profile.quiet) QuietBanner(profile, onToggleProfile)
+            if (focusHidden.isNotEmpty() && query.isBlank()) {
+                Text(
+                    "Focus at work · ${focusHidden.size} apps hidden until work ends. Search to open one.",
+                    style = MaterialTheme.typography.labelMedium,
+                    // Primary, not a theme grey: the grey disappears on clear glass.
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 6.dp),
+                )
+            }
 
             Box(Modifier.weight(1f)) {
                 LazyVerticalGrid(
@@ -287,7 +313,7 @@ fun AppDrawer(
                             Box(Modifier.liquidRow(controller, gridSpot, fluid)) { GroupsRow(groupRow, settings, onOpenGroup) }
                         }
                     }
-                    items(shown, key = { it.key }) { app ->
+                    val tile: @Composable (AppItem) -> Unit = { app ->
                         AppTile(
                             modifier = Modifier.liquidRow(controller, gridSpot, fluid),
                             app = app,
@@ -301,6 +327,16 @@ fun AppDrawer(
                             onDrag = onAppDrag,
                             onDragEnd = onAppDragEnd,
                         )
+                    }
+                    if (categorized) {
+                        sections.forEach { (name, list) ->
+                            item(key = "cat:$name", span = { GridItemSpan(maxLineSpan) }) {
+                                CategoryHeader(name, list.size, Modifier.liquidRow(controller, gridSpot, fluid))
+                            }
+                            items(list, key = { it.key }) { app -> tile(app) }
+                        }
+                    } else {
+                        items(shown, key = { it.key }) { app -> tile(app) }
                     }
                 }
                 val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
@@ -493,6 +529,25 @@ private fun QuietBanner(profile: Profile, onToggle: (Profile) -> Unit) {
                 Text(if (private) "Unlock" else "Turn on", modifier = Modifier.padding(start = 6.dp))
             }
         }
+    }
+}
+
+/** Section title in the category drawer, e.g. "Social & Chat · 12". */
+@Composable
+private fun CategoryHeader(name: String, count: Int, modifier: Modifier = Modifier) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 2.dp),
+    ) {
+        Text(name, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+        Text(
+            "  ·  $count",
+            style = MaterialTheme.typography.labelMedium,
+            // Follows the header colour: a theme grey vanishes on clear glass over a dark wallpaper.
+            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.7f),
+        )
     }
 }
 

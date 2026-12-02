@@ -34,6 +34,9 @@ import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material.icons.outlined.FlashOn
 import androidx.compose.material.icons.outlined.FlashlightOn
 import androidx.compose.material.icons.outlined.Grain
+import androidx.compose.material.icons.outlined.Headphones
+import androidx.compose.material.icons.outlined.Videocam
+import androidx.compose.material.icons.outlined.WorkHistory
 import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.NightsStay
 import androidx.compose.material.icons.outlined.Umbrella
@@ -115,6 +118,8 @@ fun GlanceWidget(settings: Settings, color: Color, shadow: Shadow?, modifier: Mo
     val torchOn by kite.torch.on.collectAsStateWithLifecycle()
     val media by kite.media.state.collectAsStateWithLifecycle()
     val weather by rememberWeatherState(settings.weather)
+    val headphones by rememberHeadphones()
+    val workNow = app.kite.launcher.system.WorkHours.isNow(settings)
 
     val event by produceState<AgendaEvent?>(null, settings.calendarEvents, now / 60_000) {
         value = if (settings.calendarEvents) withContext(Dispatchers.IO) { Agenda.next(context, now) } else null
@@ -155,6 +160,10 @@ fun GlanceWidget(settings: Settings, color: Color, shadow: Shadow?, modifier: Mo
 
     // Second-line extras, most important first.
     val chips = buildList {
+        if (soon != null && soon.joinUrl != null && soon.begin - now <= 10 * 60_000L) {
+            // Meeting about to start (or running) with a video link: one tap joins it.
+            add(GlanceChip(Icons.Outlined.Videocam, if (soon.begin <= now) "Join now" else "Join") { soon.join(context) })
+        }
         if (soon != null) {
             val text = if (soon.begin <= now) "Now · until ${timeFormat.format(Date(soon.end))}"
             else "In ${((soon.begin - now) / 60_000L).coerceAtLeast(1)} min" + (soon.location?.let { " · $it" } ?: "")
@@ -180,6 +189,17 @@ fun GlanceWidget(settings: Settings, color: Color, shadow: Shadow?, modifier: Mo
                 add(GlanceChip(Icons.Outlined.DirectionsCar, if (delay >= 2) "+$delay min traffic" else "Light traffic") { Travel.openDirections(context, commuteTrip!!.dest) })
             }
         }
+        // Headphones just went in and nothing is playing: offer to pick up the music.
+        if (headphones && music?.playing != true) {
+            add(
+                GlanceChip(Icons.Outlined.Headphones, if (music != null) "Resume ${music.title}" else "Headphones in · Music") {
+                    if (music != null) kite.media.playPause() else SystemActions.openMusic(context)
+                },
+            )
+        }
+        if (workNow) {
+            add(GlanceChip(Icons.Outlined.WorkHistory, "Work · until ${timeFormat.format(Date(workEndsAt(settings, now)))}"))
+        }
         if (music != null && headline != Headline.Music && music.playing) {
             add(GlanceChip(Icons.Outlined.MusicNote, music.title) { kite.media.open(context) })
         }
@@ -192,12 +212,25 @@ fun GlanceWidget(settings: Settings, color: Color, shadow: Shadow?, modifier: Mo
         if (torchOn) add(GlanceChip(Icons.Outlined.FlashlightOn, "Flashlight on · tap to turn off") { kite.torch.toggle() })
         val alarm = nextAlarm
         if (alarm != null && alarm - now in 0..12 * 3_600_000L) {
-            add(GlanceChip(Icons.Outlined.Alarm, timeFormat.format(Date(alarm))) { SystemActions.openClock(context) })
+            // Late evening: how much sleep you'd get if you went to bed now.
+            val hour = Calendar.getInstance().apply { timeInMillis = now }.get(Calendar.HOUR_OF_DAY)
+            val sleep = if (hour >= 21 || hour < 3) {
+                val mins = (alarm - now) / 60_000L
+                " · ${mins / 60}h ${mins % 60}m sleep"
+            } else {
+                ""
+            }
+            add(GlanceChip(Icons.Outlined.Alarm, timeFormat.format(Date(alarm)) + sleep) { SystemActions.openClock(context) })
         }
         if (doNotDisturb) add(GlanceChip(Icons.Outlined.DoNotDisturbOn, "Do Not Disturb"))
         val b = battery
         if (b != null && (b.charging || b.level <= 20)) {
-            add(GlanceChip(if (b.charging) Icons.Outlined.BatteryChargingFull else Icons.Outlined.BatteryAlert, if (b.charging) "Charging · ${b.level}%" else "${b.level}%"))
+            when {
+                b.charging && b.level >= 100 -> add(GlanceChip(Icons.Outlined.BatteryChargingFull, "Charged"))
+                b.charging -> add(GlanceChip(Icons.Outlined.BatteryChargingFull, "Charging · ${b.level}%"))
+                // Low and not charging: one tap to Battery Saver.
+                else -> add(GlanceChip(Icons.Outlined.BatteryAlert, "${b.level}% · Battery saver") { SystemActions.openBatterySaver(context) })
+            }
         }
     }.take(if (headline == Headline.Music) 2 else 3)
 
@@ -439,6 +472,45 @@ private fun rememberBattery(): State<BatteryState?> {
         if (level >= 0) state.value = BatteryState(level * 100 / scale, charging)
     }
     return state
+}
+
+/** True while wired, USB or Bluetooth headphones are the audio output. */
+@Composable
+private fun rememberHeadphones(): State<Boolean> {
+    val context = LocalContext.current
+    val state = remember { mutableStateOf(false) }
+    DisposableEffect(Unit) {
+        val audio = context.getSystemService(android.media.AudioManager::class.java)
+        val types = setOf(
+            android.media.AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+            android.media.AudioDeviceInfo.TYPE_WIRED_HEADSET,
+            android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+            android.media.AudioDeviceInfo.TYPE_USB_HEADSET,
+        ) + (if (android.os.Build.VERSION.SDK_INT >= 31) setOf(android.media.AudioDeviceInfo.TYPE_BLE_HEADSET) else emptySet())
+        fun check() {
+            state.value = audio?.getDevices(android.media.AudioManager.GET_DEVICES_OUTPUTS)?.any { it.type in types } == true
+        }
+        val callback = object : android.media.AudioDeviceCallback() {
+            override fun onAudioDevicesAdded(added: Array<out android.media.AudioDeviceInfo>?) = check()
+            override fun onAudioDevicesRemoved(removed: Array<out android.media.AudioDeviceInfo>?) = check()
+        }
+        check()
+        audio?.registerAudioDeviceCallback(callback, null)
+        onDispose { audio?.unregisterAudioDeviceCallback(callback) }
+    }
+    return state
+}
+
+/** When today's work hours end (the next end time from now). */
+private fun workEndsAt(s: Settings, now: Long): Long {
+    val c = Calendar.getInstance().apply {
+        timeInMillis = now
+        set(Calendar.HOUR_OF_DAY, s.workEnd / 60)
+        set(Calendar.MINUTE, s.workEnd % 60)
+        set(Calendar.SECOND, 0)
+    }
+    if (c.timeInMillis <= now) c.add(Calendar.DAY_OF_YEAR, 1)
+    return c.timeInMillis
 }
 
 @Composable

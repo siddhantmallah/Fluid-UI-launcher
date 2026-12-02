@@ -4,5 +4,5 @@
     <string name="settings_label">Fluid AI Settings</string>
     <string name="a11y_label">Fluid AI gestures</string>
     <string name="listener_label">Fluid AI notification dots &amp; Now Playing</string>
-    <string name="a11y_description">Lets Fluid AI lock the screen when you double-tap the home screen, and open the notification shade when you swipe down. Fluid AI never reads what is on your screen.</string>
+    <string name="a11y_description">Lets Fluid AI lock the screen when you double-tap the home screen, open the notification shade when you swipe down, and, if you pick a volume panel style, show that panel when you press the volume keys. It only looks at the volume keys, never at anything you type, and never reads what is on your screen.</string>
 </resources>

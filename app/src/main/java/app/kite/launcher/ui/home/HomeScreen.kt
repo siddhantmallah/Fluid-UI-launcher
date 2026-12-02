@@ -108,7 +108,9 @@ fun HomeScreen(
                         ),
                 )
             }
-            Column(
+            if (settings.quietMode) {
+                QuietHome(workspace, dock, actions, shadow)
+            } else Column(
                 Modifier
                     .fillMaxSize()
                     .statusBarsPadding()
@@ -169,6 +171,15 @@ private fun Dock(slots: List<DockSlot>, settings: Settings, geometry: HomeGeomet
     SideEffect { geometry.dockSlots = slots.size }
     val liquid = LocalFluid.current && gooSupported && android.os.Build.VERSION.SDK_INT >= 31
     Box {
+    // Liquid Glass: the dock sits on a glass platter.
+    if (app.kite.launcher.ui.fluid.LocalGlass.current.on) {
+        Box(
+            Modifier
+                .matchParentSize()
+                .padding(horizontal = 12.dp, vertical = 2.dp)
+                .liquidGlass(androidx.compose.foundation.shape.RoundedCornerShape(30.dp), fill = 0.2f, rim = 0.6f),
+        )
+    }
     if (liquid) DockLiquid(drag, geometry, slots.size, iconSize, Modifier.matchParentSize())
     Row(
         Modifier

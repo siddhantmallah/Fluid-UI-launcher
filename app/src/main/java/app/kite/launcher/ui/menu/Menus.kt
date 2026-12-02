@@ -42,6 +42,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Brush
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.RemoveCircleOutline
 import androidx.compose.material.icons.outlined.Settings
@@ -87,6 +90,7 @@ import app.kite.launcher.data.HomeItem
 import app.kite.launcher.data.ProfileKind
 import app.kite.launcher.kite
 import app.kite.launcher.system.SystemActions
+import androidx.compose.material.icons.outlined.SelfImprovement
 import app.kite.launcher.ui.components.AppIcon
 import app.kite.launcher.ui.components.ShortcutIcon
 import app.kite.launcher.ui.settings.SettingsActivity
@@ -112,9 +116,12 @@ internal fun menuActions(
     vm: LauncherViewModel,
     onRename: (AppItem) -> Unit,
     onGroup: (MenuTarget) -> Unit,
+    onWidgets: ((AppItem) -> Unit)? = null,
+    onIcon: ((AppItem) -> Unit)? = null,
 ): List<MenuAction> {
     val app = target.app
     val repo = vm.repo
+    val widgets = onWidgets?.takeIf { vm.widgets.hasWidgets(app.entry.packageName, app.entry.user) }
     return buildList {
         when (val source = target.source) {
             MenuSource.Drawer -> {
@@ -150,6 +157,11 @@ internal fun menuActions(
                 },
             )
         }
+        // Pixel: the app's own widgets, straight from its long-press menu.
+        if (widgets != null) add(MenuAction(Icons.Outlined.Widgets, "Widgets") { widgets(app) })
+        val src = target.source
+        if (onIcon != null && (src !is MenuSource.Dock || !src.suggested)) add(MenuAction(Icons.Outlined.Brush, "Icon") { onIcon(app) })
+        add(MenuAction(if (app.locked) Icons.Outlined.LockOpen else Icons.Outlined.Lock, if (app.locked) "Unlock" else "Lock") { vm.toggleLock(app) })
         add(MenuAction(Icons.Outlined.Info, "App info") { repo.openAppInfo(app.entry) })
         if (app.entry.canUninstall) add(MenuAction(Icons.Outlined.Delete, "Uninstall") { repo.uninstall(app.entry) })
     }
@@ -165,13 +177,15 @@ fun AppMenuSheet(
     onRename: (AppItem) -> Unit,
     onGroup: (MenuTarget) -> Unit,
     onDismiss: () -> Unit,
+    onWidgets: ((AppItem) -> Unit)? = null,
+    onIcon: ((AppItem) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val repo = context.kite.apps
     val app = target.app
     val shortcuts by produceState(emptyList<ShortcutInfo>(), app.key) { value = repo.shortcutsFor(app.entry) }
 
-    val actions = menuActions(target, vm, onRename, onGroup)
+    val actions = remember(target) { menuActions(target, vm, onRename, onGroup, onWidgets, onIcon) }
 
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), modifier = Modifier.peakRefreshRate()) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 24.dp)) {
@@ -204,7 +218,8 @@ fun AppMenuSheet(
 
         // Pixel shows the app's notifications right in the long-press menu.
         val allNotifications by context.kite.notifications.byApp.collectAsStateWithLifecycle()
-        val notifications = allNotifications[context.kite.notifications.keyOf(app.entry.packageName, app.entry.user)].orEmpty()
+        // A locked app's notifications stay out of the menu.
+        val notifications = if (app.locked) emptyList() else allNotifications[context.kite.notifications.keyOf(app.entry.packageName, app.entry.user)].orEmpty()
         if (notifications.isNotEmpty()) {
             HorizontalDivider(Modifier.padding(horizontal = 24.dp))
             Text(
@@ -295,6 +310,8 @@ private fun ActionButton(icon: ImageVector, label: String, onClick: () -> Unit) 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeMenuSheet(
+    quiet: Boolean = false,
+    onQuiet: () -> Unit = {},
     onWidgets: () -> Unit,
     onDismiss: () -> Unit,
     onTidy: () -> Unit = {},
@@ -305,8 +322,9 @@ fun HomeMenuSheet(
     val origin = app.kite.launcher.ui.fluid.HomePressPoint.last
     if (app.kite.launcher.ui.fluid.LocalFluid.current && app.kite.launcher.ui.fluid.gooSupported && origin != null && android.os.Build.VERSION.SDK_INT >= 31) {
         val items = buildList<Triple<ImageVector, String, () -> Unit>> {
-            add(Triple(Icons.Outlined.Widgets, "Widgets") { onWidgets() })
-            add(Triple(Icons.Outlined.AutoAwesome, "Tidy up with AI") { onTidy() })
+            add(Triple(Icons.Outlined.SelfImprovement, if (quiet) "Leave quiet mode" else "Quiet mode") { onQuiet() })
+            if (!quiet) add(Triple(Icons.Outlined.Widgets, "Widgets") { onWidgets() })
+            if (!quiet) add(Triple(Icons.Outlined.AutoAwesome, "Tidy up with AI") { onTidy() })
             if (canUndoTidy) add(Triple(Icons.Outlined.Restore, "Undo last change") { onUndoTidy() })
             add(Triple(Icons.Outlined.Wallpaper, "Wallpaper & style") { SystemActions.openWallpaperPicker(context); Unit })
             add(Triple(Icons.Outlined.Settings, "Home settings") { SystemActions.start(context, Intent(context, SettingsActivity::class.java)); Unit })
@@ -315,6 +333,10 @@ fun HomeMenuSheet(
         return
     }
     ModalBottomSheet(onDismissRequest = onDismiss, modifier = Modifier.peakRefreshRate()) {
+        HomeMenuRow(Icons.Outlined.SelfImprovement, if (quiet) "Leave quiet mode" else "Quiet mode") {
+            onDismiss()
+            onQuiet()
+        }
         HomeMenuRow(Icons.Outlined.AutoAwesome, "Tidy up with AI") {
             onDismiss()
             onTidy()
