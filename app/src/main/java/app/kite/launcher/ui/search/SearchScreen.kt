@@ -230,7 +230,7 @@ fun SearchScreen(
                             onAsk = {
                                 asking = true
                                 scope.launch {
-                                    answer = KiteAI.answer(q) ?: "Kite couldn't answer that on device — try searching the web."
+                                    answer = KiteAI.answer(q) ?: "Fluid AI couldn't answer that on device — try searching the web."
                                     asking = false
                                 }
                             },
@@ -513,9 +513,9 @@ private fun AskKiteCard(question: String, answer: String?, asking: Boolean, onAs
             Icon(Icons.Outlined.AutoAwesome, contentDescription = null, tint = cs.onPrimaryContainer, modifier = Modifier.size(18.dp))
             Text(
                 when {
-                    answer != null -> "Kite (on-device AI)"
+                    answer != null -> "Fluid AI (on-device)"
                     asking -> "Thinking…"
-                    else -> "Ask Kite"
+                    else -> "Ask Fluid AI"
                 },
                 style = MaterialTheme.typography.labelLarge,
                 color = cs.onPrimaryContainer,
@@ -529,12 +529,25 @@ private fun AskKiteCard(question: String, answer: String?, asking: Boolean, onAs
             modifier = Modifier.padding(top = 6.dp),
         )
         if (answer != null) {
-            Text(
-                "Generated on your phone by Gemini Nano. It can be wrong.",
-                style = MaterialTheme.typography.labelSmall,
-                color = cs.onPrimaryContainer.copy(alpha = 0.6f),
-                modifier = Modifier.padding(top = 8.dp),
-            )
+            var reporting by remember { mutableStateOf(false) }
+            if (reporting) app.kite.launcher.ui.components.AiReportDialog(question, answer, onDismiss = { reporting = false })
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp)) {
+                Text(
+                    "Generated on your phone by Gemini Nano. It can be wrong.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = cs.onPrimaryContainer.copy(alpha = 0.6f),
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    "Report",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = cs.onPrimaryContainer,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable { reporting = true }
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                )
+            }
         }
     }
 }

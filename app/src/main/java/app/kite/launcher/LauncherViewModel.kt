@@ -12,6 +12,7 @@ import androidx.lifecycle.viewModelScope
 import app.kite.launcher.data.AppEntry
 import app.kite.launcher.data.HomeItem
 import app.kite.launcher.data.HomeLayout
+import app.kite.launcher.data.Spot
 import app.kite.launcher.data.ItemType
 import app.kite.launcher.data.LaunchStat
 import app.kite.launcher.data.Settings
@@ -192,9 +193,14 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         toast(if (placed) "Added ${app.label} to home screen" else "No room on the home screen")
     }
 
-    fun addWidget(widgetId: Int, w: Int, h: Int) = viewModelScope.launch {
+    fun addWidget(widgetId: Int, w: Int, h: Int, at: Spot? = null) = viewModelScope.launch {
         var placed = false
         prefs.updateHome { layout ->
+            // You chose the spot: put it exactly there.
+            if (at != null && layout.fits(at.x, at.y, w.coerceIn(1, cols), h.coerceIn(1, rows), cols, rows, page = at.page)) {
+                placed = true
+                return@updateHome layout.add(ItemType.Widget, widgetId.toString(), at.x, at.y, w.coerceIn(1, cols), h.coerceIn(1, rows), at.page)
+            }
             // Try the requested size, then shrink until it fits somewhere.
             val sizes = generateSequence(w.coerceIn(1, cols) to h.coerceIn(1, rows)) { (cw, ch) ->
                 when {
@@ -220,11 +226,22 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun addBuiltin(type: ItemType) = viewModelScope.launch {
-        val (w, h) = when (type) {
-            ItemType.Clock -> minOf(cols, 4) to 2
-            ItemType.Today -> cols to 3
-            else -> cols to 1
+    fun builtinSize(type: ItemType): Pair<Int, Int> = when (type) {
+        ItemType.Clock -> minOf(cols, 4) to 2
+        ItemType.Today -> cols to 3
+        else -> cols to 1
+    }
+
+    fun addBuiltin(type: ItemType, at: Spot? = null) = viewModelScope.launch {
+        val (w, h) = builtinSize(type)
+        if (at != null) {
+            var placed = false
+            prefs.updateHome { layout ->
+                if (!layout.fits(at.x, at.y, w, h, cols, rows, page = at.page)) return@updateHome layout
+                placed = true
+                layout.add(type, "", at.x, at.y, w, h, at.page)
+            }
+            if (placed) return@launch
         }
         // Largest size that fits, shrinking step by step (e.g. 6×3 → 5×3 → … → 1×1).
         if (!HomeEditor.add(kite, type, "", w, h)) toast("No room on the home screen")
@@ -256,7 +273,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     fun blockSuggestion(app: AppItem) = viewModelScope.launch {
         prefs.blockSuggestion(app.key)
-        toast("Kite won't suggest ${app.label}")
+        toast("Fluid AI won't suggest ${app.label}")
     }
 
     /** Applies a finished drag & drop. */
@@ -268,6 +285,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 is DragPayload.FromWorkspace -> removeItem(payload.item)
                 is DragPayload.FromDock -> if (payload.suggested) blockSuggestion(payload.app) else setDock(payload.slot, null)
                 is DragPayload.FromDrawer -> Unit
+                is DragPayload.FromFolder -> prefs.updateHome { takeOutOfFolder(it, payload) }
             }
             is DropTarget.Dock -> dropOnDock(payload, target.slot)
             is DropTarget.Cell -> dropOnCell(payload, target.x, target.y, target.page, plan)
@@ -277,7 +295,13 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     private suspend fun dropOnCell(payload: DragPayload, x: Int, y: Int, page: Int, plan: DropPlan? = null) {
         var failed = false
         var newFolder: Pair<Long, List<String>>? = null
-        prefs.updateHome { layout ->
+        prefs.updateHome { current ->
+            if (payload is DragPayload.FromFolder && payload.folderId != null && (plan?.merge ?: true)) {
+                val home = current.items.firstOrNull { it.page == page && it.overlaps(x, y, 1, 1) }
+                if (home?.id == payload.folderId) return@updateHome current
+            }
+            // An app pulled out of a folder leaves it first (a folder left with one app becomes that app).
+            val layout = if (payload is DragPayload.FromFolder) takeOutOfFolder(current, payload) else current
             val w = payload.spanW.coerceIn(1, cols)
             val h = payload.spanH.coerceIn(1, rows)
             val except = (payload as? DragPayload.FromWorkspace)?.item?.id
@@ -302,24 +326,26 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 return@updateHome when (payload) {
                     is DragPayload.FromWorkspace -> merged.remove(payload.item.id)
                     is DragPayload.FromDock -> if (payload.suggested) merged else merged.withDock(cols, payload.slot, null)
-                    is DragPayload.FromDrawer -> merged
+                    is DragPayload.FromDrawer, is DragPayload.FromFolder -> merged
                 }
             }
             // Icons that slid out of the way in the preview keep their new cells.
             var moved = layout
             plan?.displaced?.forEach { (id, cell) -> moved = moved.update(id) { it.copy(x = cell.first, y = cell.second) } }
-            val layout = if (plan?.displaced?.isNotEmpty() == true && moved.fits(x, y, w, h, cols, rows, except, page)) moved else layout
-            val spot = if (layout.fits(x, y, w, h, cols, rows, except, page)) x to y
-            else layout.nearestSpot(w, h, cols, rows, x, y, except, page)
+            val arranged = if (plan?.displaced?.isNotEmpty() == true && moved.fits(x, y, w, h, cols, rows, except, page)) moved else layout
+            val spot = if (arranged.fits(x, y, w, h, cols, rows, except, page)) x to y
+            else arranged.nearestSpot(w, h, cols, rows, x, y, except, page)
             if (spot == null) {
                 failed = true
-                return@updateHome layout
+                // Nothing changes — an app from a folder stays in its folder.
+                return@updateHome current
             }
             when (payload) {
-                is DragPayload.FromWorkspace -> layout.update(payload.item.id) { it.copy(x = spot.first, y = spot.second, page = page) }
-                is DragPayload.FromDrawer -> layout.add(ItemType.App, payload.app.key, spot.first, spot.second, 1, 1, page)
+                is DragPayload.FromWorkspace -> arranged.update(payload.item.id) { it.copy(x = spot.first, y = spot.second, page = page) }
+                is DragPayload.FromDrawer -> arranged.add(ItemType.App, payload.app.key, spot.first, spot.second, 1, 1, page)
+                is DragPayload.FromFolder -> arranged.add(ItemType.App, payload.app.key, spot.first, spot.second, 1, 1, page)
                 is DragPayload.FromDock -> {
-                    val added = layout.add(ItemType.App, payload.app.key, spot.first, spot.second, 1, 1, page)
+                    val added = arranged.add(ItemType.App, payload.app.key, spot.first, spot.second, 1, 1, page)
                     if (payload.suggested) added else added.withDock(cols, payload.slot, null)
                 }
             }
@@ -362,6 +388,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             val app = payload.app ?: return@updateHome layout
             val fromSlot = (payload as? DragPayload.FromDock)?.slot
             if (fromSlot == slot) return@updateHome layout.withDock(cols, slot, app.key) // dropping a suggestion in place pins it
+            if ((payload as? DragPayload.FromFolder)?.dockSlot == slot) return@updateHome layout // back into its own dock folder
             // Onto a dock folder: into the folder.
             if (isDockFolder(existing)) {
                 val keys = (dockFolderKeys(existing!!) + app.key).distinct()
@@ -383,6 +410,36 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         is DragPayload.FromDrawer -> layout
         is DragPayload.FromDock -> if (payload.suggested) layout else layout.withDock(cols, payload.slot, null)
         is DragPayload.FromWorkspace -> layout.remove(payload.item.id)
+        is DragPayload.FromFolder -> takeOutOfFolder(layout, payload)
+    }
+
+    /** Removes a dragged app from the folder it came from; one app left turns the folder back into that app. */
+    private fun takeOutOfFolder(layout: HomeLayout, payload: DragPayload.FromFolder): HomeLayout {
+        val key = payload.app.key
+        payload.folderId?.let { id ->
+            val folder = layout.items.firstOrNull { it.id == id && it.type == ItemType.Folder } ?: return layout
+            val left = folder.folderKeys - key
+            return when (left.size) {
+                0 -> layout.remove(folder.id)
+                1 -> layout.update(folder.id) { it.copy(type = ItemType.App, ref = left.single(), w = 1, h = 1) }
+                else -> layout.update(folder.id) { it.copy(ref = folderRef(it.folderName, left)) }
+            }
+        }
+        payload.dockSlot?.let { slot ->
+            val existing = layout.dockSlots(cols).getOrNull(slot)
+            if (!isDockFolder(existing)) return layout
+            val left = dockFolderKeys(existing!!) - key
+            return layout.withDock(
+                cols,
+                slot,
+                when (left.size) {
+                    0 -> null
+                    1 -> left.single()
+                    else -> dockFolderKey(dockFolderName(existing), left)
+                },
+            )
+        }
+        return layout
     }
 
     private fun updateDockFolder(slot: Int, transform: (name: String, keys: List<String>) -> String?) = viewModelScope.launch {
@@ -518,7 +575,9 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     // ---- folders ------------------------------------------------------------------------------------
 
     fun renameFolder(folder: HomeItem, name: String) = viewModelScope.launch {
-        prefs.updateHome { l -> l.update(folder.id) { it.copy(ref = folderRef(name.trim().ifBlank { "Folder" }, it.folderKeys)) } }
+        prefs.updateHome { l ->
+            l.update(folder.id) { if (it.type == ItemType.Folder) it.copy(ref = folderRef(name.trim().ifBlank { "Folder" }, it.folderKeys)) else it }
+        }
     }
 
     /** Takes an app out of a folder; a folder left with one app turns back into that app. */
@@ -538,7 +597,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             val left = current.folderKeys - app.key
             when (left.size) {
                 0 -> l.remove(current.id)
-                1 -> l.update(current.id) { it.copy(type = ItemType.App, ref = left.single()) }
+                1 -> l.update(current.id) { it.copy(type = ItemType.App, ref = left.single(), w = 1, h = 1) }
                 else -> l.update(current.id) { it.copy(ref = folderRef(it.folderName, left)) }
             }
         }

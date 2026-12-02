@@ -1,5 +1,6 @@
 package app.kite.launcher.ui.drawer
 
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.border
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
@@ -228,7 +229,7 @@ fun AppDrawer(
                 LazyVerticalGrid(
                     columns = columns,
                     state = gridState,
-                    contentPadding = PaddingValues(start = 8.dp, end = 24.dp, top = 4.dp, bottom = navBottom + 16.dp + 72.dp),
+                    contentPadding = PaddingValues(start = 8.dp, end = 24.dp, top = 4.dp, bottom = navBottom + 130.dp),
                     modifier = Modifier
                         .fillMaxSize()
                         // Icons melt away at the bottom edge so the clear glass pill sits on a calm backdrop
@@ -238,12 +239,12 @@ fun AppDrawer(
                             drawContent()
                             val strength = pillProgress.coerceIn(0f, 1f)
                             if (strength > 0f) {
-                                val fadeTop = size.height - (navBottom + 120.dp).toPx()
-                                val fadeEnd = size.height - (navBottom + 18.dp).toPx()
+                                val fadeTop = size.height - (navBottom + 140.dp).toPx()
+                                val fadeEnd = size.height - (navBottom + 62.dp).toPx()
                                 drawRect(
                                     androidx.compose.ui.graphics.Brush.verticalGradient(
                                         0f to androidx.compose.ui.graphics.Color.Black,
-                                        1f to androidx.compose.ui.graphics.Color.Black.copy(alpha = 1f - 0.92f * strength),
+                                        1f to androidx.compose.ui.graphics.Color.Black.copy(alpha = 1f - strength),
                                         startY = fadeTop,
                                         endY = fadeEnd,
                                     ),
@@ -301,7 +302,8 @@ fun AppDrawer(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .padding(bottom = pillBottom)
-                        .fillMaxWidth(0.5f)
+                        .then(if (searchFocused || query.isNotEmpty()) Modifier.fillMaxWidth(0.86f) else Modifier)
+                        .animateContentSize(androidx.compose.animation.core.spring(dampingRatio = 0.72f, stiffness = 420f))
                         .graphicsLayer {
                             // Slide down and shrink away like a drop sinking; spring back up.
                             val p = pillProgress
@@ -360,24 +362,33 @@ private fun DrawerSearchField(
 ) {
     val cs = MaterialTheme.colorScheme
     val fluid = LocalFluid.current
-    // Floating: the same compact, see-through liquid-glass pill as the home screen's Compact search bar.
+    // Floating: a compact frosted pill that hugs "Search apps", lifted on a soft shadow with a glassy rim;
+    // the call site stretches it out while you type.
+    val compact = floating && query.isEmpty()
     Surface(
         shape = CircleShape,
-        color = if (floating) androidx.compose.ui.graphics.Color.Transparent else cs.surfaceContainerHighest,
+        color = if (floating) cs.surfaceContainerHighest.copy(alpha = if (fluid) 0.9f else 1f) else cs.surfaceContainerHighest,
+        shadowElevation = if (floating) 8.dp else 0.dp,
         modifier = modifier
             .then(if (floating) Modifier else Modifier.fillMaxWidth())
-            .height(if (floating) 46.dp else 48.dp)
-            .then(if (floating) Modifier.liquidGlass(CircleShape, fill = 0.22f, rim = 0.6f) else Modifier),
+            .height(if (floating) 44.dp else 48.dp)
+            .then(if (floating && fluid) Modifier.liquidGlass(CircleShape, fill = 0.04f, rim = 0.5f) else Modifier),
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = if (floating && query.isEmpty()) Arrangement.Center else Arrangement.Start,
-            modifier = Modifier.fillMaxWidth().padding(start = if (floating) 14.dp else 18.dp, end = 4.dp),
+            horizontalArrangement = if (compact) Arrangement.Center else Arrangement.Start,
+            modifier = (if (compact) Modifier else Modifier.fillMaxWidth())
+                .padding(start = if (floating) 16.dp else 18.dp, end = if (compact) 20.dp else 4.dp),
         ) {
-            Icon(Icons.Rounded.Search, contentDescription = null, tint = cs.onSurfaceVariant)
-            Box(if (floating && query.isEmpty()) Modifier.padding(start = 8.dp) else Modifier.weight(1f).padding(start = 12.dp)) {
+            Icon(Icons.Rounded.Search, contentDescription = null, tint = if (floating) cs.primary else cs.onSurfaceVariant, modifier = Modifier.size(if (floating) 20.dp else 24.dp))
+            Box(if (compact) Modifier.padding(start = 8.dp) else Modifier.weight(1f).padding(start = 12.dp)) {
                 if (query.isEmpty()) {
-                    Text("Search apps", style = if (floating) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodyLarge, color = cs.onSurfaceVariant)
+                    Text(
+                        "Search apps",
+                        style = if (floating) MaterialTheme.typography.labelLarge else MaterialTheme.typography.bodyLarge,
+                        color = cs.onSurfaceVariant,
+                        maxLines = 1,
+                    )
                 }
                 BasicTextField(
                     value = query,
@@ -387,7 +398,7 @@ private fun DrawerSearchField(
                     cursorBrush = SolidColor(cs.primary),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
                     keyboardActions = KeyboardActions(onGo = { onGo() }),
-                    modifier = (if (floating && query.isEmpty()) Modifier.width(96.dp) else Modifier.fillMaxWidth())
+                    modifier = (if (compact) Modifier.width(86.dp) else Modifier.fillMaxWidth())
                         .onFocusChanged { onFocusChange(it.isFocused) },
                 )
             }

@@ -1,6 +1,6 @@
-# Kite Launcher
+# Fluid AI Launcher
 
-A minimal, modern Android home screen inspired by the old Evie launcher (whose `Evie.apk` is kept here for reference only — it is closed-source, targets Android 9 and is no longer maintained). Kite is a clean rebuild in **Kotlin + Jetpack Compose + Material 3 / Material You**, targeting **Android 17 (API 37)** and running on Android 8.0+.
+A minimal, modern Android home screen inspired by the old Evie launcher (whose `Evie.apk` is kept here for reference only — it is closed-source, targets Android 9 and is no longer maintained). Fluid AI Launcher (formerly Kite) is a clean rebuild in **Kotlin + Jetpack Compose + Material 3 / Material You**, targeting **Android 17 (API 37)** and running on Android 8.0+.
 
 ## Features
 
@@ -46,7 +46,7 @@ A minimal, modern Android home screen inspired by the old Evie launcher (whose `
 **App drawer search** is a floating glass pill at the bottom, within thumb reach. It slips away while you scroll (up or down) and springs back when the list settles; while you type it rides just above the keyboard.
 
 **Updates**
-- Kite updates itself from this repository's GitHub Releases: it checks twice a day (Settings → Updates), shows "Update to x.y" on At a Glance, downloads the APK and opens Android's installer — you confirm with one tap (Android requires that for apps from outside a store).
+- Google Play installs updates. Settings → Updates opens the Play Store page.
 - After an update, "What's new" lists the changes (from `app/src/main/assets/CHANGELOG.md`); Settings → What's new shows the full history.
 
 **Groups**
@@ -60,7 +60,7 @@ A minimal, modern Android home screen inspired by the old Evie launcher (whose `
 - **Folders**: drop an app onto another app. Tap to open, tap the title to rename, **Add apps** to pick more; long-press an app inside → Remove from folder. Folder icons show 1–4 apps in a glass squircle.
 - **Shortcuts on home**: long-press an app → tap the add icon next to a shortcut. Chrome's "Add to Home screen" and apps that offer to pin a widget also work.
 - **New apps** are added to the home screen automatically (Settings → Home screen).
-- **Widgets**: long-press empty space → Widgets. Long-press a placed widget to get resize handles (respects each widget's min/max size).
+- **Widgets**: long-press empty space → Widgets, pick one, then drag its frame where you want it and tap **Add here** (it starts on the first page with room). Long-press a placed widget to get resize handles (respects each widget's min/max size; fixed-size widgets can still drop their empty top/bottom space).
 - **At a Glance** (Pixel-style, context-aware): the top line shows what matters now — an upcoming meeting (with "Leave by…"), the music playing, your weekday commute, or the date + weather. Extras underneath: rain in the next few hours, flashlight on, next alarm, Do Not Disturb, charging. All extras are opt-in in Settings → At a Glance.
 - **Now Playing**: shows music/podcasts playing on the phone with play/pause and skip (needs notification access; Kite never reads notifications). Kite never uses the mic; "identify song" in search hands off to Google's song search or Shazam.
 - **Travel times & traffic**: drive time to your next event and your home/work commute (OpenStreetMap estimate, no live traffic), or real-time traffic delays with an optional free TomTom key. Tap to open Google Maps navigation.
@@ -72,7 +72,7 @@ A minimal, modern Android home screen inspired by the old Evie launcher (whose `
 **Gestures**
 - Swipe up → app drawer (follows your finger, springs open/closed).
 - Swipe down → search *or* notification shade (setting).
-- Double-tap → lock screen (optional, via the "Kite gestures" accessibility helper).
+- Double-tap → lock screen (optional, via the "Fluid AI gestures" accessibility helper).
 - Long-press empty space → wallpaper & settings.
 - Predictive back animation when closing the drawer.
 
@@ -99,17 +99,20 @@ A minimal, modern Android home screen inspired by the old Evie launcher (whose `
 
 Requirements: JDK 17 and the Android SDK (platform 37). No Android Studio needed.
 
-```powershell
-.\gradlew.bat assembleRelease
-```
-
-Output: `app\build\outputs\apk\release\app-release.apk` (~1.6 MB). It is signed with the debug key so it installs directly — add your own signing config before publishing.
+| What | Command | Output |
+|---|---|---|
+| Google Play bundle | `.\gradlew.bat bundleRelease` | `app\build\outputs\bundle\release\app-release.aab` |
+| APK to try on your phone | `.\gradlew.bat assembleRelease` | `app\build\outputs\apk\release\app-release.apk` |
 
 ```powershell
 adb install -r app\build\outputs\apk\release\app-release.apk
 ```
 
-Then open **Kite Settings** → **Set as default**, or press Home and pick Kite.
+Debug build: `.\gradlew.bat installDebug`. Publishing on Google Play: [PLAY_STORE.md](PLAY_STORE.md).
+
+Release builds are signed with your upload key once `keystore.properties` exists (see PLAY_STORE.md); until then they use the debug key, which is fine for testing but Google Play will refuse it.
+
+Then open **Fluid AI Settings** → **Set as default**, or press Home and pick Fluid AI Launcher.
 
 > If Gradle fails with `Unable to establish loopback connection`, point Java's socket temp dir at a short path without spaces:
 > `$env:JAVA_TOOL_OPTIONS = "-Djdk.net.unixdomain.tmpdir=C:\tmp"`
@@ -129,7 +132,6 @@ app/src/main/java/app/kite/launcher/
 ## Releasing an update
 
 1. Bump `versionCode` and `versionName` in `app/build.gradle.kts`.
-2. Add a `## <version> — <date>` section to [`app/src/main/assets/CHANGELOG.md`](app/src/main/assets/CHANGELOG.md).
-3. Run `./scripts/release.ps1` (needs the GitHub CLI, signed in). It builds the APK, tags the version and publishes a GitHub Release with that changelog section as the notes. Installed copies pick it up within 12 hours.
-
-Every release must be signed with the **same key**, or Android will refuse to install it over the old one. The release build currently uses this machine's debug key (`~/.android/debug.keystore`); back it up, or switch to your own keystore before sharing builds widely.
+2. Add a `## <version> — <date>` section to [`app/src/main/assets/CHANGELOG.md`](app/src/main/assets/CHANGELOG.md) (shown as "What's new" after the update).
+3. Run `.\scripts\release.ps1`. It builds the signed bundle and tags the version.
+4. Upload the `.aab` in Play Console (internal testing first, then production).

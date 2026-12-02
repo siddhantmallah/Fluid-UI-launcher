@@ -176,7 +176,7 @@ private fun AddDialog(
                     Image(it, contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.heightIn(max = 160.dp).size(if (it.width > it.height * 1.3f) 220.dp else 96.dp))
                 }
                 Text(label, style = MaterialTheme.typography.titleMedium)
-                Text("Kite will place it in the first free spot. Long-press it later to move it.", style = MaterialTheme.typography.bodySmall)
+                Text("Fluid AI will place it in the first free spot. Long-press it later to move it.", style = MaterialTheme.typography.bodySmall)
             }
         },
         confirmButton = { TextButton(onClick = onAdd) { Text("Add") } },

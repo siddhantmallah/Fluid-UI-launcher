@@ -109,7 +109,7 @@ fun WidgetPicker(
                 if (query.isBlank()) {
                     item("kite") {
                         Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("Kite", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(start = 8.dp, bottom = 4.dp))
+                            Text("Fluid AI", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(start = 8.dp, bottom = 4.dp))
                             BuiltinCard(Icons.Outlined.AutoAwesome, "Today", "A fluid card that writes itself from your day") { onPickBuiltin(ItemType.Today) }
                             BuiltinCard(Icons.Outlined.WbSunny, "At a Glance", "Date, weather, next event, alarms") { onPickBuiltin(ItemType.Glance) }
                             BuiltinCard(Icons.Outlined.Schedule, "Clock", "Big clock — resize it to any shape") { onPickBuiltin(ItemType.Clock) }

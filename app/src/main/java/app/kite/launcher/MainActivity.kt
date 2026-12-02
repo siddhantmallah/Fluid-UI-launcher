@@ -28,7 +28,7 @@ class MainActivity : ComponentActivity() {
     private val widgets get() = kite.widgets
 
     /** A widget between "picked" and "placed" (waiting on permission or its setup screen). */
-    private data class PendingWidget(val id: Int, val info: AppWidgetProviderInfo, val w: Int, val h: Int)
+    private data class PendingWidget(val id: Int, val info: AppWidgetProviderInfo, val w: Int, val h: Int, val at: app.kite.launcher.data.Spot?)
 
     private var pending: PendingWidget? = null
 
@@ -85,10 +85,10 @@ class MainActivity : ComponentActivity() {
 
     // ---- adding widgets: allocate id → ask permission to bind → run its setup screen → place ----------
 
-    private fun addWidget(info: AppWidgetProviderInfo, w: Int, h: Int) {
+    private fun addWidget(info: AppWidgetProviderInfo, w: Int, h: Int, at: app.kite.launcher.data.Spot?) {
         cancelPending()
         val id = widgets.allocate()
-        val p = PendingWidget(id, info, w, h)
+        val p = PendingWidget(id, info, w, h, at)
         pending = p
         val bound = runCatching { widgets.manager.bindAppWidgetIdIfAllowed(id, info.profile, info.provider, null) }.getOrDefault(false)
         if (bound) {
@@ -121,7 +121,7 @@ class MainActivity : ComponentActivity() {
 
     private fun place(p: PendingWidget) {
         pending = null
-        vm.addWidget(p.id, p.w, p.h)
+        vm.addWidget(p.id, p.w, p.h, p.at)
     }
 
     private fun cancelPending() {

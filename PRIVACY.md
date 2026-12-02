@@ -1,0 +1,63 @@
+# Fluid AI Launcher — Privacy Policy
+
+_Last updated: 2 December 2026_
+
+Fluid AI Launcher ("the app") is a home screen (launcher) for Android. It is built to work on your phone:
+it has **no accounts, no ads, no analytics and no tracking**, and the developer does not collect,
+receive or store any of your personal data.
+
+This policy explains what the app can access on your phone, why, and the few cases where something is
+sent over the internet.
+
+## What stays on your phone
+
+| What | Why | Where it goes |
+|---|---|---|
+| List of installed apps, app usage counts | Show your apps, suggest apps, sort folders | Stays on your phone |
+| Home screen layout, folders, settings | Remember how you arranged things | Stays on your phone (Android backup may include it if you turned backup on) |
+| Notifications (only if you allow notification access) | Notification dots, "Now playing", and Fluid AI's one-line notification summaries | Read on your phone and never stored or sent anywhere |
+| App usage statistics (only if you allow Usage access) | Better app suggestions | Stays on your phone |
+| Contacts (only if you turn on contact search) | Show matching contacts in search | Stays on your phone |
+| Calendar (only if you turn on calendar in At a Glance) | Show your next event | Stays on your phone |
+| Fluid AI (Gemini Nano) | Today briefing, folder names, notification summaries, answers in search | Runs **on your phone** through Android's AICore. Your text is not sent to the developer or to a server by the app |
+
+## What is sent over the internet (only when you use the feature)
+
+- **Weather** (At a Glance): your approximate location (latitude/longitude, rounded) is sent to
+  [Open-Meteo](https://open-meteo.com/) to get the forecast. No identifier is sent.
+- **Drive times** (At a Glance, if you add a place): the start and end coordinates are sent to the
+  free OSRM routing service, or to TomTom if you add your own TomTom key. Turning an address into
+  coordinates uses Android's built-in geocoder.
+- **Web search, Maps, Google Lens, Play Store**: when you choose these, the app opens the app or
+  website you picked (for example your browser, Google Maps or the Google app) and hands it your
+  search or photo. What happens next is covered by that service's own privacy policy.
+
+Updates come from Google Play; the app itself never downloads or installs anything.
+
+## Permissions
+
+- **Location (approximate)** — weather and drive times. Optional.
+- **Contacts, Calendar** — search results and your next event. Optional, off until you turn them on.
+- **Notification access** — dots, Now playing and summaries. Optional.
+- **Usage access** — smarter app suggestions. Optional.
+- **Accessibility service ("Fluid AI gestures")** — used **only** to lock the screen when you double-tap
+  the home screen and to open the notification shade when you swipe down. It cannot and does not read
+  your screen content, and it does not collect or share any data. Optional, off until you turn it on.
+- **Set wallpaper, Alarms, Expand status bar, Delete packages, Hidden profiles (Private Space)** —
+  launcher features you start yourself.
+
+## Reporting AI content
+
+Fluid AI's text is generated on your phone and can be wrong. Tap **Report** on an answer (or
+Settings → Report an AI response) to tell the developer. Only when you tap **Send report**, the reason
+you picked, your note and — when reporting an answer — that question and answer are sent to the
+developer so the problem can be looked into. Nothing else is attached, and reports are not linked to you.
+
+## Children
+
+The app is not directed at children under 13.
+
+## Changes and contact
+
+If this policy changes, the new version will be published at this address with a new date.
+Questions: open an issue at <https://github.com/siddhantmallah/Fluid-UI-launcher/issues>.

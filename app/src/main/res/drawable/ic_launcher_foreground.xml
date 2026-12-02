@@ -1,21 +1,55 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Fluid AI Launcher: a liquid drop with an AI sparkle, and a droplet pulling away (the goo effect). -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
+    <!-- Soft shadow under the drop. -->
     <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M54,24 L73,47 L54,74 L35,47 Z" />
+        android:fillColor="#26000000"
+        android:pathData="M54,32C54,32 74,52 74,64A20,20 0,1 1,34 64C34,52 54,32 54,32Z" />
+    <!-- The drop. -->
+    <path android:pathData="M54,29C54,29 74,49 74,61A20,20 0,1 1,34 61C34,49 54,29 54,29Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="40"
+                android:startY="30"
+                android:endX="66"
+                android:endY="82">
+                <item android:offset="0" android:color="#FFFFFFFF" />
+                <item android:offset="1" android:color="#FFE3E8FF" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- A droplet breaking away, joined by a thin liquid neck. -->
     <path
-        android:pathData="M54,26 L54,72 M37,47 L71,47"
-        android:strokeWidth="2.2"
-        android:strokeColor="#4355B9"
-        android:strokeLineCap="round" />
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M70.5,36.5m-5.5,0a5.5,5.5 0,1 1,11 0a5.5,5.5 0,1 1,-11 0" />
     <path
-        android:fillColor="#00000000"
-        android:pathData="M54,74 Q49,78 54,82 T54,88"
-        android:strokeWidth="2.2"
-        android:strokeColor="#FFFFFF"
-        android:strokeLineCap="round" />
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M61.6,38.2Q65.2,40.6 65.4,37.6L68.4,41.6Q65.8,41.4 66.2,44.6Z" />
+    <!-- Gloss. -->
+    <path
+        android:fillColor="#99FFFFFF"
+        android:pathData="M42.5,58.5C42.5,53.5 46,48.5 49,45.5C47.6,49.5 46.4,53.8 46.6,58.4C46.7,60.4 42.5,60.6 42.5,58.5Z" />
+    <!-- The AI sparkle. -->
+    <path android:pathData="M56,50.5Q57.4,60.8 67,62.5Q57.4,64.2 56,74.5Q54.6,64.2 45,62.5Q54.6,60.8 56,50.5Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="45"
+                android:startY="50"
+                android:endX="67"
+                android:endY="75">
+                <item android:offset="0" android:color="#FF7B4DFF" />
+                <item android:offset="1" android:color="#FF2BA9F2" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path
+        android:fillColor="#FF7B4DFF"
+        android:pathData="M65.5,69Q66,72 69,72.5Q66,73 65.5,76Q65,73 62,72.5Q65,72 65.5,69Z" />
 </vector>

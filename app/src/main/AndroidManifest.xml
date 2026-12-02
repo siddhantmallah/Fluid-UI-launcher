@@ -19,8 +19,6 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- Moving wallpaper: the picked photo also becomes the system wallpaper. -->
     <uses-permission android:name="android.permission.SET_WALLPAPER" />
-    <!-- Self-update from GitHub Releases (Android still asks you to confirm each install). -->
-    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <!-- and your next calendar event. -->
     <uses-permission android:name="android.permission.READ_CALENDAR" />
@@ -140,7 +138,7 @@
             android:name=".ui.settings.SettingsActivity"
             android:exported="true"
             android:label="@string/settings_label"
-            android:taskAffinity="app.kite.launcher.settings">
+            android:taskAffinity="${applicationId}.settings">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -191,9 +189,6 @@
                 android:name="android.accessibilityservice"
                 android:resource="@xml/accessibility_service" />
         </service>
-        <receiver
-            android:name=".update.UpdateInstallReceiver"
-            android:exported="false" />
 
         <!-- Shares the photo taken for Google Lens with Google's app (read-only, one file). -->
         <provider

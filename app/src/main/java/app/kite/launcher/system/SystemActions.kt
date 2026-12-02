@@ -180,8 +180,31 @@ object SystemActions {
             val statusBar = context.getSystemService("statusbar")
             statusBar.javaClass.getMethod("expandNotificationsPanel").invoke(statusBar)
         }.isSuccess
-        if (!ok) toast(context, "Turn on Kite gestures in Settings to open notifications")
+        if (!ok) toast(context, "Turn on Fluid AI gestures in Settings to open notifications")
     }
+
+    /**
+     * Report an AI response (Google Play's AI-generated content policy). Copies the question and answer so you
+     * can paste them, and opens a new report on the project's issue tracker — nothing is sent automatically.
+     */
+    fun reportAiContent(context: Context, question: String, answer: String) {
+        val clip = context.getSystemService(android.content.ClipboardManager::class.java)
+        clip?.setPrimaryClip(android.content.ClipData.newPlainText("AI response", "Question: $question\n\nAnswer: $answer"))
+        toast(context, "Copied the response — paste it into your report")
+        start(context, Intent(Intent.ACTION_VIEW, android.net.Uri.parse(REPORT_URL)))
+    }
+
+    const val REPORT_URL = "https://github.com/siddhantmallah/Fluid-UI-launcher/issues/new?labels=ai-report&title=AI%20response%20report"
+    /** This app's Google Play page (the Play Store app, or the website when it's missing). */
+    fun openStoreListing(context: Context) {
+        val id = context.packageName
+        val market = Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$id")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (runCatching { context.startActivity(market) }.isFailure) {
+            start(context, Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=$id")))
+        }
+    }
+
+    const val PRIVACY_URL = "https://github.com/siddhantmallah/Fluid-UI-launcher/blob/main/PRIVACY.md"
 
     fun openAccessibilitySettings(context: Context) {
         start(context, Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))

@@ -35,6 +35,12 @@ sealed interface DragPayload {
         override val spanW = 1
         override val spanH = 1
     }
+
+    /** An app dragged out of an open folder — a home folder ([folderId]) or a dock folder ([dockSlot]). */
+    data class FromFolder(val folderId: Long?, val dockSlot: Int?, override val app: AppItem) : DragPayload {
+        override val spanW = 1
+        override val spanH = 1
+    }
 }
 
 val DragPayload.isApp: Boolean

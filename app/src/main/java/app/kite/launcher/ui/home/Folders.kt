@@ -287,8 +287,15 @@ fun FolderPopup(
     subtitle: String? = null,
     onAddApps: (() -> Unit)? = null,
     footer: (@Composable () -> Unit)? = null,
+    onAppDragStart: ((AppItem, Offset, Size) -> Unit)? = null,
+    onAppDrag: (Offset) -> Unit = {},
+    onAppDragEnd: () -> Unit = {},
 ) {
     var name by remember(key) { mutableStateOf(title) }
+    // Long-press and move an app to drag it out: the panel melts away (but stays composed, so the drag keeps
+    // its finger) and closes once the app is dropped.
+    var draggingOut by remember(key) { mutableStateOf(false) }
+    val shown by androidx.compose.animation.core.animateFloatAsState(if (draggingOut) 0f else 1f, tween(160), label = "folderOut")
     val fluid = LocalFluid.current
     val liquid = fluid && gooSupported && origin != null
     val progress = remember(key) { Animatable(0f) }
@@ -306,7 +313,7 @@ fun FolderPopup(
             onDismiss()
         }
     }
-    BackHandler { close() }
+    BackHandler(enabled = !draggingOut) { close() }
 
     val noRipple = remember { MutableInteractionSource() }
     val cs = MaterialTheme.colorScheme
@@ -314,7 +321,7 @@ fun FolderPopup(
     val iconSize = settings.iconSize.dp.dp
     val columns = 4
 
-    BoxWithConstraints(Modifier.fillMaxSize()) {
+    BoxWithConstraints(Modifier.fillMaxSize().graphicsLayer { alpha = shown }) {
         val screenW = with(density) { maxWidth.toPx() }
         val screenH = with(density) { maxHeight.toPx() }
         val width = minOf(maxWidth - 32.dp, 380.dp)
@@ -335,7 +342,7 @@ fun FolderPopup(
                 .fillMaxSize()
                 .graphicsLayer { alpha = progress.value.coerceIn(0f, 1f) }
                 .background(Color.Black.copy(alpha = 0.38f))
-                .clickable(noRipple, null) { close() },
+                .clickable(noRipple, null, enabled = !draggingOut) { close() },
         )
 
         val glass = cs.surfaceContainer
@@ -439,6 +446,19 @@ fun FolderPopup(
                                         showLabel = true,
                                         onClick = { bounds -> onLaunch(app, bounds) },
                                         onLongClick = { onAppLongPress(app) },
+                                        onDragStart = onAppDragStart?.let { start ->
+                                            { root, size ->
+                                                focus.clearFocus()
+                                                draggingOut = true
+                                                start(app, root, size)
+                                            }
+                                        },
+                                        onDrag = onAppDrag,
+                                        onDragEnd = {
+                                            onAppDragEnd()
+                                            if (onRename != null && name.trim() != title && name.isNotBlank()) onRename(name)
+                                            onDismiss()
+                                        },
                                     )
                                 }
                             }

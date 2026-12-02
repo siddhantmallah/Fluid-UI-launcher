@@ -108,7 +108,7 @@ object KiteAI {
 
     /** A warm one-sentence briefing from facts only (the model is told not to invent anything). */
     suspend fun briefing(facts: String): String? = generate(
-        "You are Kite, a warm, thoughtful home-screen companion. The user can already see the time, date and " +
+        "You are Fluid AI, a warm, thoughtful home-screen companion. The user can already see the time, date and " +
             "temperature, so do NOT repeat them. Using ONLY the facts below, write one short sentence (max 11 words) " +
             "that adds something useful: a gentle suggestion, what to look forward to, or how to make the most of " +
             "the rest of the day (e.g. hot weather -> stay hydrated, rain later -> take an umbrella, free evening -> unwind). " +

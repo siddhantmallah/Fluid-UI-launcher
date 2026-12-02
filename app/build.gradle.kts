@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
@@ -8,13 +10,37 @@ android {
     compileSdk = 37
 
     defaultConfig {
-        applicationId = "app.kite.launcher"
+        // The Play Store package name: permanent once the app is uploaded. (The Kotlin code keeps its
+        // app.kite.launcher package via `namespace`; that's internal and never shown.)
+        applicationId = "app.fluidai.launcher"
         // Android 8.0+ gives us adaptive icons, app shortcuts and work-profile APIs on every device.
         minSdk = 26
         // Track the newest platform so the launcher opts into current behaviour (edge-to-edge, predictive back, ...).
         targetSdk = 37
         versionCode = 6
         versionName = "1.2.1"
+        // Where in-app "Report AI response" sends reports (Play's AI-generated content policy). Set
+        // aiReportUrl in gradle.properties or ~/.gradle/gradle.properties, e.g. a Google Form's formResponse URL
+        // or any HTTPS endpoint that accepts a form POST. Empty: reports fall back to the issue tracker.
+        buildConfigField("String", "AI_REPORT_URL", "\"${(project.findProperty("aiReportUrl") as String?).orEmpty()}\"")
+    }
+
+    // Google Play upload key, kept out of git: create keystore.properties in the project root with
+    //   storeFile=C:/path/to/upload-key.jks
+    //   storePassword=...
+    //   keyAlias=upload
+    //   keyPassword=...
+    val uploadProps = rootProject.file("keystore.properties")
+    signingConfigs {
+        if (uploadProps.exists()) {
+            val p = Properties().apply { uploadProps.inputStream().use { load(it) } }
+            create("upload") {
+                storeFile = file(p.getProperty("storeFile"))
+                storePassword = p.getProperty("storePassword")
+                keyAlias = p.getProperty("keyAlias")
+                keyPassword = p.getProperty("keyPassword")
+            }
+        }
     }
 
     buildTypes {
@@ -22,9 +48,9 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            // Signed with the debug key so the release APK installs out of the box.
-            // Swap in your own signingConfig before publishing to a store.
-            signingConfig = signingConfigs.getByName("debug")
+            // Signed with your upload key once keystore.properties exists. Until then the debug key is used
+            // so the release build can be tried on a phone — Google Play rejects debug-signed bundles.
+            signingConfig = signingConfigs.findByName("upload") ?: signingConfigs.getByName("debug")
         }
     }
 

@@ -4,8 +4,7 @@ import app.kite.launcher.ui.fluid.FluidSensors
 import app.kite.launcher.ui.fluid.FluidSensorEffect
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import app.kite.launcher.ui.update.WhatsNewSheet
-import app.kite.launcher.ui.update.UpdateSheet
-import app.kite.launcher.update.Updater
+import app.kite.launcher.update.WhatsNew
 import androidx.activity.compose.rememberLauncherForActivityResult
 import app.kite.launcher.ui.components.peakRefreshRate
 import android.app.ActivityOptions
@@ -135,6 +134,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.key
 import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.first
 import androidx.compose.ui.graphics.Color
 import app.kite.launcher.ui.fluid.AuroraBackdrop
 import app.kite.launcher.ui.fluid.LiquidAppMenu
@@ -150,7 +150,7 @@ import kotlin.math.roundToInt
 
 /** [onAddWidget] binds (and configures) a widget via the activity, then places it. */
 @Composable
-fun LauncherRoot(vm: LauncherViewModel, onAddWidget: (AppWidgetProviderInfo, Int, Int) -> Unit) {
+fun LauncherRoot(vm: LauncherViewModel, onAddWidget: (AppWidgetProviderInfo, Int, Int, app.kite.launcher.data.Spot?) -> Unit) {
     val settings by vm.settings.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val notifications by context.kite.notifications.byApp.collectAsStateWithLifecycle()
@@ -169,7 +169,7 @@ fun LauncherRoot(vm: LauncherViewModel, onAddWidget: (AppWidgetProviderInfo, Int
 }
 
 @Composable
-private fun LauncherContent(vm: LauncherViewModel, onAddWidget: (AppWidgetProviderInfo, Int, Int) -> Unit) {
+private fun LauncherContent(vm: LauncherViewModel, onAddWidget: (AppWidgetProviderInfo, Int, Int, app.kite.launcher.data.Spot?) -> Unit) {
     val context = LocalContext.current
     val view = LocalView.current
     val activity = LocalActivity.current
@@ -193,6 +193,11 @@ private fun LauncherContent(vm: LauncherViewModel, onAddWidget: (AppWidgetProvid
     var menu by remember { mutableStateOf<MenuTarget?>(null) }
     var homeMenu by remember { mutableStateOf(false) }
     var widgetPicker by remember { mutableStateOf(false) }
+    var placing by remember { mutableStateOf<app.kite.launcher.ui.home.WidgetPlacementRequest?>(null) }
+    // After "Add here", stay on that page while the new widget is saved (instead of the pager shrinking back).
+    var placedPage by remember { mutableStateOf<Int?>(null) }
+    var a11yPrompt by remember { mutableStateOf(false) }
+
     var renaming by remember { mutableStateOf<AppItem?>(null) }
     var resizingId by remember { mutableStateOf<Long?>(null) }
     var openFolderId by remember { mutableStateOf<Long?>(null) }
@@ -202,7 +207,17 @@ private fun LauncherContent(vm: LauncherViewModel, onAddWidget: (AppWidgetProvid
 
     // ---- Home pages: count follows the layout, plus a spare page to drop onto while dragging ----
     val homePages = remember(workspace) { (workspace.maxOfOrNull { it.item.page } ?: 0) + 1 }
-    val pager = rememberPagerState { homePages + if (drag.active) 1 else 0 }
+    val pager = rememberPagerState { homePages + if (drag.active || placing != null || placedPage != null) 1 else 0 }
+    LaunchedEffect(placedPage, homePages) {
+        val p = placedPage ?: return@LaunchedEffect
+        if (p < homePages) {
+            pager.scrollToPage(p)
+            placedPage = null
+        } else {
+            kotlinx.coroutines.delay(8000) // the widget was never added (e.g. its setup was cancelled)
+            placedPage = null
+        }
+    }
     LaunchedEffect(pager) { snapshotFlow { pager.currentPage }.collect { geometry.currentPage = it } }
     // Wallpaper glides with the pages, like Pixel.
     LaunchedEffect(pager, view) {
@@ -280,14 +295,9 @@ private fun LauncherContent(vm: LauncherViewModel, onAddWidget: (AppWidgetProvid
         vm.undoLast()
     })
 
-    // ---- Updates: quiet check from GitHub Releases (at most twice a day), "What's new" after updating ----
-    LifecycleResumeEffect(Unit) {
-        val job = scope.launch { Updater.maybeAutoCheck(context) }
-        onPauseOrDispose { job.cancel() }
-    }
-    val updateSheet by Updater.sheetRequested.collectAsStateWithLifecycle()
-    var whatsNew by remember { mutableStateOf<List<Updater.ChangelogEntry>?>(null) }
-    LaunchedEffect(Unit) { whatsNew = Updater.pendingWhatsNew(context) }
+    // ---- "What's new" once after Google Play updates the app ----
+    var whatsNew by remember { mutableStateOf<List<WhatsNew.ChangelogEntry>?>(null) }
+    LaunchedEffect(Unit) { whatsNew = WhatsNew.pending(context) }
 
     // ---- Kite-drawn wallpaper (pans with pages on every phone, incl. Samsung) ----
     val ownWallpaper by WallpaperStore.image.collectAsStateWithLifecycle()
@@ -342,7 +352,7 @@ private fun LauncherContent(vm: LauncherViewModel, onAddWidget: (AppWidgetProvid
             return@LaunchedEffect
         }
         snapshotFlow {
-            val overlay = if (menu != null || openFolderId != null || openGroupId != null) 0.55f else 0f
+            val overlay = if (!drag.active && (menu != null || openFolderId != null || openGroupId != null)) 0.55f else 0f
             val amount = maxOf(drawer.progress, searchReveal.value.coerceIn(0f, 1f), overlay)
             ((amount * maxBlur) / 4f).roundToInt() * 4
         }.distinctUntilChanged().collect { radius -> runCatching { w.setBackgroundBlurRadius(radius) } }
@@ -372,6 +382,7 @@ private fun LauncherContent(vm: LauncherViewModel, onAddWidget: (AppWidgetProvid
             menu = null
             homeMenu = false
             widgetPicker = false
+            placing = null
             resizingId = null
             openFolderId = null
             openGroupId = null
@@ -408,7 +419,7 @@ private fun LauncherContent(vm: LauncherViewModel, onAddWidget: (AppWidgetProvid
         val profile = profiles.firstOrNull { it.user == app.entry.user }
         if (profile?.quiet == true) {
             if (!vm.repo.setQuietMode(profile.user, false)) {
-                SystemActions.toast(context, "Set Kite as your home app to turn on ${profile.kind.title.lowercase()} apps")
+                SystemActions.toast(context, "Set Fluid AI as your home app to turn on ${profile.kind.title.lowercase()} apps")
             }
             return
         }
@@ -578,7 +589,7 @@ private fun LauncherContent(vm: LauncherViewModel, onAddWidget: (AppWidgetProvid
                 },
                 tilt = { if (fluid && settings.motionSensors) FluidSensors.tilt else Offset.Zero },
                 blur = {
-                    val overlay = if (menu != null || openFolderId != null || openGroupId != null) 0.6f else 0f
+                    val overlay = if (!drag.active && (menu != null || openFolderId != null || openGroupId != null)) 0.6f else 0f
                     if (!fluid) 0f else maxOf(drawer.progress, searchReveal.value.coerceIn(0f, 1f), overlay)
                 },
             )
@@ -619,10 +630,7 @@ private fun LauncherContent(vm: LauncherViewModel, onAddWidget: (AppWidgetProvid
                     },
                     onTap = { resizingId = null },
                     onDoubleTap = {
-                        if (!SystemActions.lockScreen()) {
-                            SystemActions.toast(context, "Turn on \"Kite gestures\" in Accessibility to lock with a double-tap")
-                            SystemActions.openAccessibilitySettings(context)
-                        }
+                        if (!SystemActions.lockScreen()) a11yPrompt = true
                     },
                     onLongPress = {
                         resizingId = null
@@ -642,7 +650,7 @@ private fun LauncherContent(vm: LauncherViewModel, onAddWidget: (AppWidgetProvid
             onToggleProfile = { p ->
                 if (!vm.repo.setQuietMode(p.user, !p.quiet)) {
                     val what = if (p.kind == ProfileKind.Private) "Private Space" else "${p.kind.title.lowercase()} apps"
-                    SystemActions.toast(context, "Set Kite as your home app to manage $what")
+                    SystemActions.toast(context, "Set Fluid AI as your home app to manage $what")
                 }
             },
             dragging = drag.active,
@@ -723,6 +731,11 @@ private fun LauncherContent(vm: LauncherViewModel, onAddWidget: (AppWidgetProvid
                     onDismiss = { openDockFolder = null },
                     origin = folderOrigin,
                     onAddApps = { addAppsTo = "dock" to slot },
+                    onAppDragStart = { app, root, size ->
+                        actions.beginDrag(DragPayload.FromFolder(null, slot, app), root, Offset(size.width / 2, size.height / 2), size)
+                    },
+                    onAppDrag = actions::dragTo,
+                    onAppDragEnd = actions::endDrag,
                 )
             }
         }
@@ -744,6 +757,11 @@ private fun LauncherContent(vm: LauncherViewModel, onAddWidget: (AppWidgetProvid
                     onDismiss = { openFolderId = null },
                     origin = folderOrigin,
                     onAddApps = { addAppsTo = "folder" to placed.item },
+                    onAppDragStart = { app, root, size ->
+                        actions.beginDrag(DragPayload.FromFolder(placed.item.id, null, app), root, Offset(size.width / 2, size.height / 2), size)
+                    },
+                    onAppDrag = actions::dragTo,
+                    onAppDragEnd = actions::endDrag,
                 )
             }
         }
@@ -756,7 +774,7 @@ private fun LauncherContent(vm: LauncherViewModel, onAddWidget: (AppWidgetProvid
                     key = group.id,
                     apps = group.apps,
                     settings = settings,
-                    subtitle = if (group.generated) "Generated by Kite from app categories" else null,
+                    subtitle = if (group.generated) "Generated by Fluid AI from app categories" else null,
                     onLaunch = { app, bounds ->
                         openGroupId = null
                         launchApp(app, bounds)
@@ -765,6 +783,11 @@ private fun LauncherContent(vm: LauncherViewModel, onAddWidget: (AppWidgetProvid
                     onRename = if (group.generated) null else { name -> vm.renameDrawerGroup(group.id, name) },
                     onDismiss = { openGroupId = null },
                     onAddApps = if (group.generated) null else ({ addAppsTo = "group" to group.id }),
+                    onAppDragStart = { app, root, size ->
+                        actions.beginDrag(DragPayload.FromDrawer(app), root, Offset(size.width / 2, size.height / 2), size)
+                    },
+                    onAppDrag = actions::dragTo,
+                    onAppDragEnd = actions::endDrag,
                     footer = {
                         Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             if (group.generated) {
@@ -784,6 +807,26 @@ private fun LauncherContent(vm: LauncherViewModel, onAddWidget: (AppWidgetProvid
             }
         }
 
+        if (placing != null) LaunchedEffect(Unit) {
+            snapshotFlow { drawer.progress > 0.05f || searchOpen }.first { it }
+            placing = null
+        }
+        placing?.let { request ->
+            app.kite.launcher.ui.home.WidgetPlacement(
+                request = request,
+                geometry = geometry,
+                items = workspace.map { it.item },
+                onPlace = { spot ->
+                    placedPage = spot.page
+                    placing = null
+                    val info = request.info
+                    if (info != null) onAddWidget(info, request.w, request.h, spot)
+                    else request.builtin?.let { vm.addBuiltin(it, spot) }
+                },
+                onCancel = { placing = null },
+                onShowPage = { p -> scope.launch { pager.animateScrollToPage(p.coerceIn(0, pager.pageCount - 1)) } },
+            )
+        }
         if (drag.active) DropBar(drag, geometry)
         if (drag.active || drag.settle != null) DragGhost(drag, settings, geometry, workspace)
 
@@ -840,10 +883,10 @@ private fun LauncherContent(vm: LauncherViewModel, onAddWidget: (AppWidgetProvid
             )
         }
     }
-    if (updateSheet) UpdateSheet(onDismiss = { Updater.sheetRequested.value = false })
+    if (a11yPrompt) app.kite.launcher.ui.settings.AccessibilityDisclosure(onDismiss = { a11yPrompt = false })
     whatsNew?.let { entries ->
         WhatsNewSheet(entries, onDismiss = {
-            Updater.markWhatsNewSeen(context)
+            WhatsNew.markSeen(context)
             whatsNew = null
         })
     }
@@ -862,11 +905,17 @@ private fun LauncherContent(vm: LauncherViewModel, onAddWidget: (AppWidgetProvid
             spanOf = { info -> vm.widgets.span(info, geometry.cellWidth, geometry.cellHeight, settings.homeColumns, settings.homeRows) },
             onPickBuiltin = { type ->
                 widgetPicker = false
-                vm.addBuiltin(type)
+                val (w, h) = vm.builtinSize(type)
+                val label = when (type) {
+                    ItemType.Today -> "Today"
+                    ItemType.Clock -> "Clock"
+                    else -> "At a Glance"
+                }
+                placing = app.kite.launcher.ui.home.WidgetPlacementRequest(label, w, h, builtin = type)
             },
             onPick = { info, w, h ->
                 widgetPicker = false
-                onAddWidget(info, w, h)
+                placing = app.kite.launcher.ui.home.WidgetPlacementRequest(info.loadLabel(context.packageManager), w, h, info = info)
             },
             onDismiss = { widgetPicker = false },
         )

@@ -1,6 +1,5 @@
 package app.kite.launcher.ui.home
 
-import androidx.compose.material.icons.outlined.SystemUpdate
 import android.app.AlarmManager
 import android.app.NotificationManager
 import android.content.BroadcastReceiver
@@ -149,12 +148,8 @@ fun GlanceWidget(settings: Settings, color: Color, shadow: Shadow?, modifier: Mo
         else -> Headline.Date
     }
 
-    val update by app.kite.launcher.update.Updater.state.collectAsStateWithLifecycle()
     // Second-line extras, most important first.
     val chips = buildList {
-        (update as? app.kite.launcher.update.Updater.State.Available)?.let { u ->
-            add(GlanceChip(Icons.Outlined.SystemUpdate, "Update to ${u.release.version}") { app.kite.launcher.update.Updater.sheetRequested.value = true })
-        }
         if (soon != null) {
             val text = if (soon.begin <= now) "Now · until ${timeFormat.format(Date(soon.end))}"
             else "In ${((soon.begin - now) / 60_000L).coerceAtLeast(1)} min" + (soon.location?.let { " · $it" } ?: "")

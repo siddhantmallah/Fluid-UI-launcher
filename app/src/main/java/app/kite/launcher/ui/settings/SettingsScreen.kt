@@ -4,11 +4,9 @@ import androidx.compose.ui.draw.clip
 import app.kite.launcher.data.IconPacks
 import app.kite.launcher.data.SearchBarStyle
 import androidx.compose.material.icons.outlined.NewReleases
-import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material.icons.outlined.SystemUpdate
 import app.kite.launcher.ui.update.WhatsNewSheet
-import app.kite.launcher.ui.update.UpdateSheet
-import app.kite.launcher.update.Updater
+import app.kite.launcher.update.WhatsNew
 import app.kite.launcher.ui.components.peakRefreshRate
 import android.Manifest
 import android.os.Build
@@ -38,6 +36,7 @@ import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Flag
 import androidx.compose.material.icons.automirrored.outlined.Label
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Palette
@@ -197,9 +196,6 @@ fun SettingsScreen(settings: Settings, onBack: () -> Unit) {
     }
 
     // Updates
-    val updateState by Updater.state.collectAsState()
-    var autoUpdates by remember { mutableStateOf(Updater.autoCheckEnabled(context)) }
-    var showUpdate by remember { mutableStateOf(false) }
     var showChangelog by remember { mutableStateOf(false) }
 
     var showEngines by remember { mutableStateOf(false) }
@@ -207,8 +203,8 @@ fun SettingsScreen(settings: Settings, onBack: () -> Unit) {
     var showBarStyle by remember { mutableStateOf(false) }
     var showHidden by remember { mutableStateOf(false) }
     var showA11y by remember { mutableStateOf(false) }
+    var showAiReport by remember { mutableStateOf(false) }
 
-    if (showUpdate) UpdateSheet(onDismiss = { showUpdate = false })
     if (showBarStyle) {
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { showBarStyle = false },
@@ -262,7 +258,7 @@ fun SettingsScreen(settings: Settings, onBack: () -> Unit) {
                     }
                     if (packs.isEmpty()) {
                         Text(
-                            "Kite works with icon packs made for Nova, Lawnchair and most other launchers.",
+                            "Fluid AI works with icon packs made for Nova, Lawnchair and most other launchers.",
                             style = MaterialTheme.typography.bodySmall,
                             modifier = Modifier.padding(top = 8.dp),
                         )
@@ -279,7 +275,7 @@ fun SettingsScreen(settings: Settings, onBack: () -> Unit) {
         )
     }
     if (showChangelog) {
-        val all = remember { Updater.changelog(context) }
+        val all = remember { WhatsNew.changelog(context) }
         WhatsNewSheet(all, onDismiss = { showChangelog = false }, title = "What's new")
     }
 
@@ -288,7 +284,7 @@ fun SettingsScreen(settings: Settings, onBack: () -> Unit) {
         modifier = Modifier.peakRefreshRate().nestedScroll(scroll.nestedScrollConnection),
         topBar = {
             LargeTopAppBar(
-                title = { Text("Kite settings") },
+                title = { Text("Fluid AI settings") },
                 navigationIcon = {
                     IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back") }
                 },
@@ -305,24 +301,8 @@ fun SettingsScreen(settings: Settings, onBack: () -> Unit) {
 
             item { SectionHeader("Updates") }
             item {
-                val subtitle = when (val s = updateState) {
-                    Updater.State.Checking -> "Checking GitHub…"
-                    is Updater.State.Available -> "Kite ${s.release.version} is available — tap to update"
-                    is Updater.State.Downloading -> "Downloading ${s.release.version}… ${(s.progress * 100).toInt()}%"
-                    is Updater.State.Installing -> "Installing ${s.release.version}…"
-                    is Updater.State.UpToDate -> "Kite ${BuildConfig.VERSION_NAME} · up to date"
-                    is Updater.State.Failed -> s.message
-                    Updater.State.Idle -> "Kite ${BuildConfig.VERSION_NAME} · tap to check"
-                }
-                ClickRow("Check for updates", subtitle, Icons.Outlined.SystemUpdate) {
-                    showUpdate = true
-                    if (updateState !is Updater.State.Available) scope.launch { Updater.check(context) }
-                }
-            }
-            item {
-                SwitchRow("Check automatically", "Twice a day, from GitHub Releases — you always confirm installs", Icons.Outlined.Sync, autoUpdates) {
-                    autoUpdates = it
-                    Updater.setAutoCheck(context, it)
+                ClickRow("Updates", "Fluid AI Launcher ${BuildConfig.VERSION_NAME} · updated by Google Play", Icons.Outlined.SystemUpdate) {
+                    SystemActions.openStoreListing(context)
                 }
             }
             item {
@@ -344,7 +324,7 @@ fun SettingsScreen(settings: Settings, onBack: () -> Unit) {
                         KiteAI.Status.Ready -> "Ready — running on this phone"
                         KiteAI.Status.Downloadable -> "Tap to download Gemini Nano (Wi-Fi recommended)"
                         KiteAI.Status.Downloading -> "Downloading the model…"
-                        KiteAI.Status.Unavailable -> "This phone doesn't support Gemini Nano yet — Kite uses its built-in smarts instead"
+                        KiteAI.Status.Unavailable -> "This phone doesn't support Gemini Nano yet — Fluid AI uses its built-in smarts instead"
                         else -> aiStatus.label
                     }
                     ClickRow("Model: ${aiStatus.label}", hint, Icons.Outlined.Info) {
@@ -378,7 +358,7 @@ fun SettingsScreen(settings: Settings, onBack: () -> Unit) {
                         else -> "Moving wallpaper"
                     },
                     if (ownWallpaper != null) "Glides with your pages, zooms and blurs with the drawer · tap to change"
-                    else "Pick a photo — Kite draws it so it glides across pages and zooms with the drawer (works on Samsung too)",
+                    else "Pick a photo — Fluid AI draws it so it glides across pages and zooms with the drawer (works on Samsung too)",
                     Icons.Outlined.Wallpaper,
                 ) {
                     wallpaperPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
@@ -386,7 +366,7 @@ fun SettingsScreen(settings: Settings, onBack: () -> Unit) {
             }
             if (ownWallpaper != null) {
                 item {
-                    ClickRow("Use the phone's wallpaper engine instead", "Stops Kite drawing the wallpaper (it won't scroll on Samsung)", Icons.Outlined.Restore) {
+                    ClickRow("Use the phone's wallpaper engine instead", "Stops Fluid AI drawing the wallpaper (it won't scroll on Samsung)", Icons.Outlined.Restore) {
                         WallpaperStore.clear(context)
                     }
                 }
@@ -456,7 +436,7 @@ fun SettingsScreen(settings: Settings, onBack: () -> Unit) {
             }
             if (settings.dotStyle != DotStyle.Off && !mediaOn) {
                 item {
-                    ClickRow("Allow notification access", "Needed to show dots — Kite never stores or sends notifications", Icons.Outlined.Info) {
+                    ClickRow("Allow notification access", "Needed to show dots — Fluid AI never stores or sends notifications", Icons.Outlined.Info) {
                         kite.media.openAccessSettings(context)
                     }
                 }
@@ -472,7 +452,7 @@ fun SettingsScreen(settings: Settings, onBack: () -> Unit) {
                 }
             }
             item {
-                SwitchRow("Allow home screen rotation", "Rotate Kite with your phone (big screens always rotate)", Icons.Outlined.ScreenRotation, settings.allowRotation) {
+                SwitchRow("Allow home screen rotation", "Rotate Fluid AI with your phone (big screens always rotate)", Icons.Outlined.ScreenRotation, settings.allowRotation) {
                     put(Keys.allowRotation, it)
                 }
             }
@@ -484,7 +464,7 @@ fun SettingsScreen(settings: Settings, onBack: () -> Unit) {
             item {
                 SwitchRow(
                     "Smarter suggestions",
-                    if (usageOn) "Using Android app usage" else "Learn from all app use, not just launches from Kite (Usage access)",
+                    if (usageOn) "Using Android app usage" else "Learn from all app use, not just launches from Fluid AI (Usage access)",
                     Icons.Outlined.Insights,
                     usageOn,
                 ) { Usage.openSettings(context) }
@@ -568,7 +548,7 @@ fun SettingsScreen(settings: Settings, onBack: () -> Unit) {
                 item {
                     SwitchRow(
                         "Double-tap to lock",
-                        if (settings.doubleTapLock && !a11yOn) "Needs \"Kite gestures\" in Accessibility — tap to set up"
+                        if (settings.doubleTapLock && !a11yOn) "Needs \"Fluid AI gestures\" in Accessibility — tap to set up"
                         else "Turns the screen off when you double-tap an empty spot",
                         Icons.Outlined.Lock,
                         settings.doubleTapLock,
@@ -600,7 +580,7 @@ fun SettingsScreen(settings: Settings, onBack: () -> Unit) {
             item {
                 SwitchRow(
                     "Generated app groups",
-                    "Kite groups your apps (Social, Games, Money, Photos…) at the top of the app drawer",
+                    "Fluid AI groups your apps (Social, Games, Money, Photos…) at the top of the app drawer",
                     Icons.Outlined.AutoAwesomeMosaic,
                     settings.autoGroups,
                 ) { put(Keys.autoGroups, it) }
@@ -617,7 +597,17 @@ fun SettingsScreen(settings: Settings, onBack: () -> Unit) {
 
             item { SectionHeader("About") }
             item {
-                ClickRow("Kite Launcher ${BuildConfig.VERSION_NAME}", "Swipe up: apps · Swipe down: search · Long-press & drag: arrange", Icons.Outlined.Info) {}
+                ClickRow("Fluid AI Launcher ${BuildConfig.VERSION_NAME}", "Swipe up: apps · Swipe down: search · Long-press & drag: arrange", Icons.Outlined.Info) {}
+            }
+            item {
+                ClickRow("Privacy policy", "What stays on your phone, and what doesn't", Icons.Outlined.Lock) {
+                    SystemActions.start(context, android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(SystemActions.PRIVACY_URL)))
+                }
+            }
+            item {
+                ClickRow("Report an AI response", "Flag something Fluid AI wrote that was wrong or offensive", Icons.Outlined.Flag) {
+                    showAiReport = true
+                }
             }
         }
     }
@@ -656,7 +646,7 @@ fun SettingsScreen(settings: Settings, onBack: () -> Unit) {
             title = title,
             initial = initial,
             hint = if (key == Keys.trafficKey) {
-                "Get a free key at developer.tomtom.com (Routing API). Kite only uses it to ask TomTom for drive times with live traffic."
+                "Get a free key at developer.tomtom.com (Routing API). Fluid AI only uses it to ask TomTom for drive times with live traffic."
             } else {
                 "Street address or place name. It stays on this phone; only its map coordinates are used to estimate drive time."
             },
@@ -665,28 +655,38 @@ fun SettingsScreen(settings: Settings, onBack: () -> Unit) {
         )
     }
 
-    if (showA11y) {
-        AlertDialog(
-            onDismissRequest = { showA11y = false },
-            icon = { Icon(Icons.Outlined.Lock, contentDescription = null) },
-            title = { Text("Turn on Kite gestures") },
-            text = {
-                Text(
-                    "To lock the screen or open notifications, Android requires an accessibility service. " +
-                        "Kite only uses it for those two actions and never reads your screen.\n\n" +
-                        "In the next screen, open \"Kite gestures\" and turn it on. If it is greyed out (Android 13+), " +
-                        "open Kite's App info, tap ⋮ and choose \"Allow restricted settings\" first.",
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    showA11y = false
-                    SystemActions.openAccessibilitySettings(context)
-                }) { Text("Open settings") }
-            },
-            dismissButton = { TextButton(onClick = { showA11y = false }) { Text("Not now") } },
-        )
-    }
+    if (showA11y) AccessibilityDisclosure(onDismiss = { showA11y = false })
+    if (showAiReport) app.kite.launcher.ui.components.AiReportDialog(question = null, answer = null, onDismiss = { showAiReport = false })
+}
+
+/**
+ * Prominent disclosure shown before sending you to Android's accessibility settings (Google Play requires it):
+ * what the service does, what it never does, and how to turn it on.
+ */
+@Composable
+fun AccessibilityDisclosure(onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = { Icon(Icons.Outlined.Lock, contentDescription = null) },
+        title = { Text("Turn on Fluid AI gestures") },
+        text = {
+            Text(
+                "Fluid AI Launcher uses Android's Accessibility API for two things only: locking the screen when you " +
+                    "double-tap the home screen, and opening the notification shade when you swipe down.\n\n" +
+                    "It never reads, collects or shares what's on your screen, what you type, or any other personal data.\n\n" +
+                    "In the next screen, open \"Fluid AI gestures\" and turn it on. If it is greyed out (Android 13+), " +
+                    "open Fluid AI Launcher's App info, tap ⋮ and choose \"Allow restricted settings\" first.",
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                onDismiss()
+                SystemActions.openAccessibilitySettings(context)
+            }) { Text("Agree & continue") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Not now") } },
+    )
 }
 
 @Composable
@@ -730,7 +730,7 @@ private fun DefaultLauncherCard(onClick: () -> Unit) {
         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Outlined.Home, contentDescription = null)
-                Text("Make Kite your home screen", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(start = 12.dp))
+                Text("Make Fluid AI your home screen", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(start = 12.dp))
             }
             Text(
                 "Needed for app shortcuts, work profile and Private Space controls.",

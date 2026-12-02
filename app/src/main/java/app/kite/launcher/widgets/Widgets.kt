@@ -173,12 +173,16 @@ class Widgets(private val context: Context) {
 
     /** Default size in cells, the same way the system launcher works it out. */
     fun span(info: AppWidgetProviderInfo, cellWidthPx: Float, cellHeightPx: Float, cols: Int, rows: Int): Pair<Int, Int> {
+        // The widget's own default size, in our (often roomier) cells — so a small widget takes only the rows it
+        // needs instead of the extra empty space a standard grid's "target" cell count would give it.
+        val fitW = ceil(info.minWidth / cellWidthPx.coerceAtLeast(1f) - 0.02f).toInt().coerceIn(1, cols)
+        val fitH = ceil(info.minHeight / cellHeightPx.coerceAtLeast(1f) - 0.02f).toInt().coerceIn(1, rows)
+        val floorH = if (info.minResizeHeight > 0) ceil(info.minResizeHeight / cellHeightPx.coerceAtLeast(1f) - 0.02f).toInt().coerceIn(1, rows) else 1
         if (Build.VERSION.SDK_INT >= 31 && info.targetCellWidth > 0 && info.targetCellHeight > 0) {
-            return info.targetCellWidth.coerceIn(1, cols) to info.targetCellHeight.coerceIn(1, rows)
+            val h = if (info.minHeight > 0) minOf(info.targetCellHeight, maxOf(fitH, floorH)) else info.targetCellHeight
+            return info.targetCellWidth.coerceIn(1, cols) to h.coerceIn(1, rows)
         }
-        val w = ceil(info.minWidth / cellWidthPx.coerceAtLeast(1f)).toInt().coerceIn(1, cols)
-        val h = ceil(info.minHeight / cellHeightPx.coerceAtLeast(1f)).toInt().coerceIn(1, rows)
-        return w to h
+        return fitW to fitH
     }
 
     fun resizeSpec(info: AppWidgetProviderInfo?, currentW: Int, currentH: Int, cellWidthPx: Float, cellHeightPx: Float, cols: Int, rows: Int): ResizeSpec {
@@ -194,8 +198,12 @@ class Widgets(private val context: Context) {
             if (info.maxResizeWidth > 0) maxW = ceil(info.maxResizeWidth / cellWidthPx).toInt().coerceIn(minW, cols)
             if (info.maxResizeHeight > 0) maxH = ceil(info.maxResizeHeight / cellHeightPx).toInt().coerceIn(minH, rows)
         }
+        // Even a fixed-size widget may get shorter, down to the rows its own default height needs: our rows are
+        // often taller than a standard grid's, so its "target" span leaves big empty margins (e.g. Duolingo).
+        // Width stays fixed — many widgets draw wider than the minimum they declare.
+        val fitH = if (info.minHeight > 0) ceil(info.minHeight / cellHeightPx.coerceAtLeast(1f) - 0.02f).toInt().coerceIn(1, rows) else currentH
         if (mode and AppWidgetProviderInfo.RESIZE_HORIZONTAL == 0) { minW = currentW; maxW = currentW }
-        if (mode and AppWidgetProviderInfo.RESIZE_VERTICAL == 0) { minH = currentH; maxH = currentH }
+        if (mode and AppWidgetProviderInfo.RESIZE_VERTICAL == 0) { minH = minOf(currentH, fitH); maxH = currentH }
         return ResizeSpec(minW.coerceAtMost(currentW), minH.coerceAtMost(currentH), maxW.coerceAtLeast(currentW), maxH.coerceAtLeast(currentH))
     }
 
