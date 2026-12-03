@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- API 31+ also shows the intro, the longer description and a settings link. -->
 <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
     android:accessibilityFeedbackType="feedbackGeneric"
     android:accessibilityFlags="flagDefault"
@@ -6,4 +7,8 @@
     android:canRequestFilterKeyEvents="true"
     android:isAccessibilityTool="false"
     android:description="@string/a11y_description"
+    android:summary="@string/a11y_summary"
+    android:intro="@string/a11y_intro"
+    android:htmlDescription="@string/a11y_html"
+    android:settingsActivity="app.kite.launcher.ui.settings.SettingsActivity"
     android:notificationTimeout="0" />

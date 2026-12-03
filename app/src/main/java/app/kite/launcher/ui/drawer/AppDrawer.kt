@@ -81,6 +81,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -198,24 +199,52 @@ fun AppDrawer(
     val gridSpot = remember { GridSpot() }
     val edgeDepth = with(LocalDensity.current) { 64.dp.toPx() }
     val cornerPx = with(LocalDensity.current) { 28.dp.toPx() }
+    val buddy = app.kite.launcher.ui.mascot.anime.rememberDrawerBuddy()
+    val panelColor = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = panelAlpha)
+    val archPath = remember { androidx.compose.ui.graphics.Path() }
     Surface(
         modifier = modifier
             .fillMaxSize()
+            .then(if (buddy) Modifier.drawerBuddyTouches() else Modifier)
             .then(
                 if (fluid) {
                     // Liquid edge: mid-swipe the middle leads and the sides lag, like pulling up a sheet of
-                    // liquid; it settles flat as the drawer lands.
-                    Modifier.graphicsLayer {
+                    // liquid; it settles flat as the drawer lands. Drawn, not clipped: clipping to a path
+                    // that changes every frame made the GPU rebuild full-screen masks each frame and stutter.
+                    Modifier.drawBehind {
                         val p = controller.progress.coerceIn(0f, 1f)
-                        val bulge = 4f * p * (1f - p) * edgeDepth
-                        shape = LiquidEdgeShape(bulge, cornerPx)
-                        clip = true
+                        val sag = 4f * p * (1f - p) * edgeDepth
+                        if (sag < 0.5f) {
+                            drawRoundRect(
+                                panelColor,
+                                size = androidx.compose.ui.geometry.Size(size.width, size.height + cornerPx),
+                                cornerRadius = androidx.compose.ui.geometry.CornerRadius(cornerPx),
+                            )
+                        } else {
+                            // One convex outline: an arch (top of an oval, y = 0 in the middle, ~0.9 × sag at
+                            // the sides) closed by the panel's sides and bottom. The GPU fills convex shapes
+                            // directly, with no masks and no seams.
+                            val cy = 2.2f * sag
+                            val rx = size.width * 0.62f
+                            val edge = Math.toDegrees(kotlin.math.acos((size.width / 2f / rx).toDouble())).toFloat()
+                            archPath.rewind()
+                            archPath.arcTo(
+                                androidx.compose.ui.geometry.Rect(size.width / 2f - rx, 0f, size.width / 2f + rx, cy * 2f),
+                                180f + edge,
+                                180f - 2f * edge,
+                                true,
+                            )
+                            archPath.lineTo(size.width, size.height)
+                            archPath.lineTo(0f, size.height)
+                            archPath.close()
+                            drawPath(archPath, panelColor)
+                        }
                     }
                 } else {
                     Modifier
                 },
             ),
-        color = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = panelAlpha),
+        color = if (fluid) Color.Transparent else panelColor,
         shape = if (fluid) androidx.compose.ui.graphics.RectangleShape else RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
     ) {
         // Fluid: frosted glass over the blurred wallpaper, with a slow colour wash.
@@ -232,14 +261,19 @@ fun AppDrawer(
                     .sheetDrag(controller)
                     .statusBarsPadding(),
             ) {
-                Box(
-                    Modifier
-                        .padding(top = 8.dp, bottom = 6.dp)
-                        .align(Alignment.CenterHorizontally)
-                        .size(width = 32.dp, height = 4.dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)),
-                )
+                if (buddy) {
+                    // The buddy hangs from the camera here (see DrawerBuddy); it stands in for the handle.
+                    Spacer(Modifier.fillMaxWidth().height(DrawerBuddyBand))
+                } else {
+                    Box(
+                        Modifier
+                            .padding(top = 8.dp, bottom = 6.dp)
+                            .align(Alignment.CenterHorizontally)
+                            .size(width = 32.dp, height = 4.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)),
+                    )
+                }
                 if (profiles.size > 1) {
                     if (fluid) {
                         LiquidTabs(profiles, selected, onSelect = { selected = it }, onToggle = onToggleProfile)
@@ -260,7 +294,7 @@ fun AppDrawer(
                 )
             }
 
-            Box(Modifier.weight(1f)) {
+            Box(Modifier.weight(1f).then(if (buddy) Modifier.nestedScroll(DrawerBuddyBus.scrollObserver) else Modifier)) {
                 LazyVerticalGrid(
                     columns = columns,
                     state = gridState,
@@ -416,8 +450,14 @@ private fun DrawerSearchField(
     val compact = floating && query.isEmpty()
     Surface(
         shape = CircleShape,
-        color = if (floating) cs.surfaceContainerHighest.copy(alpha = if (fluid) 0.9f else 1f) else cs.surfaceContainerHighest,
-        shadowElevation = if (floating) 8.dp else 0.dp,
+        color = when {
+            !floating -> cs.surfaceContainerHighest
+            // Real glass shows through: only a light frost on top of it.
+            fluid && app.kite.launcher.ui.fluid.LocalGlassBackdrop.current != null && app.kite.launcher.ui.fluid.lensSupported ->
+                cs.surfaceContainerHighest.copy(alpha = 0.35f)
+            else -> cs.surfaceContainerHighest.copy(alpha = if (fluid) 0.9f else 1f)
+        },
+        shadowElevation = if (floating && !(fluid && app.kite.launcher.ui.fluid.LocalGlassBackdrop.current != null && app.kite.launcher.ui.fluid.lensSupported)) 8.dp else 0.dp,
         modifier = modifier
             .then(if (floating) Modifier else Modifier.fillMaxWidth())
             .height(if (floating) 44.dp else 48.dp)
@@ -840,28 +880,5 @@ private fun GroupsRow(groups: List<DrawerGroup>, settings: Settings, onOpen: (Dr
             }
         }
         HorizontalDivider(Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
-    }
-}
-
-/** Top edge that dips at the sides by [sag] px (0 = a normal rounded sheet). */
-private class LiquidEdgeShape(private val sag: Float, private val corner: Float) : androidx.compose.ui.graphics.Shape {
-    override fun createOutline(
-        size: androidx.compose.ui.geometry.Size,
-        layoutDirection: androidx.compose.ui.unit.LayoutDirection,
-        density: androidx.compose.ui.unit.Density,
-    ): androidx.compose.ui.graphics.Outline {
-        val w = size.width
-        val h = size.height
-        val path = androidx.compose.ui.graphics.Path().apply {
-            moveTo(0f, sag + corner)
-            quadraticTo(0f, sag, corner, sag)
-            cubicTo(w * 0.28f, sag, w * 0.34f, 0f, w / 2f, 0f)
-            cubicTo(w * 0.66f, 0f, w * 0.72f, sag, w - corner, sag)
-            quadraticTo(w, sag, w, sag + corner)
-            lineTo(w, h)
-            lineTo(0f, h)
-            close()
-        }
-        return androidx.compose.ui.graphics.Outline.Generic(path)
     }
 }

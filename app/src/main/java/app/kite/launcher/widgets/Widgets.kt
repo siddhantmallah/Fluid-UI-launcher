@@ -108,6 +108,24 @@ class KiteWidgetHost(context: Context, hostId: Int) : AppWidgetHost(context, hos
 data class ResizeSpec(val minW: Int, val minH: Int, val maxW: Int, val maxH: Int) {
     val horizontal: Boolean get() = maxW > minW
     val vertical: Boolean get() = maxH > minH
+
+    /** Room both specs allow (for a stack: every widget in it has to cope), always including the current size. */
+    fun and(other: ResizeSpec, w: Int, h: Int) = ResizeSpec(
+        maxOf(minW, other.minW).coerceAtMost(w),
+        maxOf(minH, other.minH).coerceAtMost(h),
+        minOf(maxW, other.maxW).coerceAtLeast(w),
+        minOf(maxH, other.maxH).coerceAtLeast(h),
+    )
+}
+
+/** How far Fluid AI's own widgets can shrink and grow (each also copes below its minimum, e.g. inside a stack). */
+fun builtinSpec(type: app.kite.launcher.data.ItemType, w: Int, h: Int, cols: Int, rows: Int): ResizeSpec = when (type) {
+    app.kite.launcher.data.ItemType.Clock -> ResizeSpec(minOf(2, w), 1, cols, rows)
+    app.kite.launcher.data.ItemType.Glance -> ResizeSpec(minOf(3, w), 1, cols, maxOf(2, h))
+    app.kite.launcher.data.ItemType.Today -> ResizeSpec(minOf(3, w), minOf(2, h), cols, rows)
+    app.kite.launcher.data.ItemType.Health -> ResizeSpec(minOf(2, w), 1, cols, rows)
+    app.kite.launcher.data.ItemType.Pet -> ResizeSpec(1, 1, cols, maxOf(3, h).coerceAtMost(rows))
+    else -> ResizeSpec(w, h, w, h)
 }
 
 /** Owns the AppWidgetHost: creating, sizing and removing widgets. */
@@ -210,6 +228,13 @@ class Widgets(private val context: Context) {
         if (mode and AppWidgetProviderInfo.RESIZE_HORIZONTAL == 0) { minW = currentW; maxW = currentW }
         if (mode and AppWidgetProviderInfo.RESIZE_VERTICAL == 0) { minH = minOf(currentH, fitH); maxH = currentH }
         return ResizeSpec(minW.coerceAtMost(currentW), minH.coerceAtMost(currentH), maxW.coerceAtLeast(currentW), maxH.coerceAtLeast(currentH))
+    }
+
+    /** Whether a widget can be shown at w × h cells (e.g. to join a stack of that size). */
+    fun fitsFootprint(info: AppWidgetProviderInfo, w: Int, h: Int, cellWidthPx: Float, cellHeightPx: Float, cols: Int, rows: Int): Boolean {
+        val (dw, dh) = span(info, cellWidthPx, cellHeightPx, cols, rows)
+        val spec = resizeSpec(info, dw, dh, cellWidthPx, cellHeightPx, cols, rows)
+        return w in spec.minW..spec.maxW && h in spec.minH..spec.maxH
     }
 
     fun needsConfiguration(info: AppWidgetProviderInfo): Boolean {

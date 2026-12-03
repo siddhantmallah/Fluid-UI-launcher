@@ -30,6 +30,8 @@ import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.Speed
+import androidx.compose.material.icons.outlined.Face
 import androidx.compose.material.icons.outlined.WbSunny
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.CircularProgressIndicator
@@ -64,6 +66,20 @@ import app.kite.launcher.kite
 import app.kite.launcher.search.Matcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+
+/** One of Fluid AI's own widgets, as the pickers show it. */
+data class BuiltinWidget(val type: ItemType, val icon: ImageVector, val label: String, val description: String)
+
+val builtinWidgets = listOf(
+    BuiltinWidget(ItemType.Today, Icons.Outlined.AutoAwesome, "Today", "A fluid card that writes itself from your day"),
+    BuiltinWidget(ItemType.Glance, Icons.Outlined.WbSunny, "At a Glance", "Date, weather, next event, alarms"),
+    BuiltinWidget(ItemType.Clock, Icons.Outlined.Schedule, "Clock", "Big clock — resize it to any shape"),
+    BuiltinWidget(ItemType.Health, Icons.Outlined.Speed, "System health", "Live CPU, GPU, memory, battery and heat"),
+    // The pet is your buddy now (its ItemType stays Pet so saved layouts keep working).
+    BuiltinWidget(ItemType.Pet, Icons.Outlined.Face, "Buddy", "Mika or Tetsu, living on your home screen"),
+)
+
+fun builtinLabel(type: ItemType): String = builtinWidgets.firstOrNull { it.type == type }?.label ?: "Widget"
 
 private data class WidgetGroup(val key: String, val packageName: String, val label: String, val widgets: List<AppWidgetProviderInfo>)
 
@@ -115,9 +131,7 @@ fun WidgetPicker(
                     item("kite") {
                         Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("Fluid AI", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(start = 8.dp, bottom = 4.dp))
-                            BuiltinCard(Icons.Outlined.AutoAwesome, "Today", "A fluid card that writes itself from your day") { onPickBuiltin(ItemType.Today) }
-                            BuiltinCard(Icons.Outlined.WbSunny, "At a Glance", "Date, weather, next event, alarms") { onPickBuiltin(ItemType.Glance) }
-                            BuiltinCard(Icons.Outlined.Schedule, "Clock", "Big clock — resize it to any shape") { onPickBuiltin(ItemType.Clock) }
+                            builtinWidgets.forEach { b -> BuiltinCard(b.icon, b.label, b.description) { onPickBuiltin(b.type) } }
                         }
                     }
                 }
@@ -166,7 +180,7 @@ private fun SearchField(query: String, onChange: (String) -> Unit, modifier: Mod
 }
 
 @Composable
-private fun BuiltinCard(icon: ImageVector, title: String, subtitle: String, onClick: () -> Unit) {
+internal fun BuiltinCard(icon: ImageVector, title: String, subtitle: String, onClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     Surface(onClick = onClick, shape = RoundedCornerShape(24.dp), color = cs.surfaceContainerHigh, modifier = Modifier.fillMaxWidth()) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(16.dp)) {

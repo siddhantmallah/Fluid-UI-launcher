@@ -3,6 +3,18 @@
 Newest first. Each "## version — date" section is shown in "What's new" after updating, and
 scripts/release.ps1 prints it as the Play Store release notes (keep it under 500 characters).
 
+## 1.3.0 — 2026-12-03
+- Meet Mika and Tetsu, anime buddies who hang from your camera.
+- Real Liquid Glass that bends the wallpaper at its edges.
+- Home & work: search and pin the exact place on a map.
+- Widget stacks; smooth resizing.
+- Backup & restore of all settings.
+- Day & night and video wallpapers.
+- Anime welcome cover; new setup with "Pick for me".
+- New Breath screen; crisper ASCII icons.
+- Clock styles, richer Today, Linux mode styles.
+- Charging drop; smoother everywhere.
+
 ## 1.2.5 — 2026-12-02
 - App lock: long-press an app → Lock. Opens with fingerprint, face or PIN.
 - Icon styles: iOS, 3D, Pixel or ASCII, light or dark. Change any app's icon or make your own.

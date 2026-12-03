@@ -34,6 +34,7 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
@@ -216,6 +217,17 @@ fun LiquidAppMenu(
                 .clip(RoundedCornerShape(30.dp))
                 .clickable(noRipple, null) { },
         ) {
+            // Once the drop has settled into the menu, it turns into real glass: the home screen behind it,
+            // frosted and bent at the rim. The goo underneath keeps doing the pouring.
+            if (LocalGlassBackdrop.current != null && lensSupported) {
+                Box(
+                    Modifier
+                        .matchParentSize()
+                        .graphicsLayer { alpha = ((progress.value - 0.55f) / 0.4f).coerceIn(0f, 1f) }
+                        .liquidGlass(RoundedCornerShape(30.dp), tint = glass, fill = 0.8f, rim = 0.6f, shadow = false),
+                )
+            }
+            CompositionLocalProvider(LocalGlassBackdrop provides null) {
             Column(Modifier.padding(MenuPadding)) {
                 var row = 0
                 actionRows.forEach { rowActions ->
@@ -259,6 +271,7 @@ fun LiquidAppMenu(
                         }
                     }
                 }
+            }
             }
         }
     }

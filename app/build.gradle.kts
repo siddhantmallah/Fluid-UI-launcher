@@ -17,8 +17,8 @@ android {
         minSdk = 26
         // Track the newest platform so the launcher opts into current behaviour (edge-to-edge, predictive back, ...).
         targetSdk = 37
-        versionCode = 10
-        versionName = "1.2.5"
+        versionCode = 11
+        versionName = "1.3.0"
         // Where in-app "Report AI response" sends reports (Play's AI-generated content policy). Set
         // aiReportUrl in gradle.properties or ~/.gradle/gradle.properties, e.g. a Google Form's formResponse URL
         // or any HTTPS endpoint that accepts a form POST. Empty: reports fall back to the issue tracker.
@@ -60,6 +60,20 @@ android {
             // so the release build can be tried on a phone — Google Play rejects debug-signed bundles.
             signingConfig = signingConfigs.findByName("upload") ?: signingConfigs.getByName("debug")
         }
+        // Release code (R8, not debuggable) installed as the .dev copy, for measuring real smoothness on a phone.
+        create("bench") {
+            initWith(getByName("release"))
+            applicationIdSuffix = ".dev"
+            versionNameSuffix = "-bench"
+            signingConfig = signingConfigs.getByName("debug")
+            matchingFallbacks += listOf("release")
+        }
+    }
+    // The bench build also carries the debug-only lab pages (buddies, glass), to measure them on release code.
+    sourceSets.getByName("bench") {
+        java.directories += "src/debug/java"
+        kotlin.directories += "src/debug/java"
+        manifest.srcFile("src/debug/AndroidManifest.xml")
     }
 
     compileOptions {
@@ -88,10 +102,15 @@ dependencies {
     implementation(libs.mlkit.genai.prompt)
     // "Update available" prompts through Google Play (Play installs it; the app never updates itself).
     implementation(libs.play.app.update)
+    // Installs the ahead-of-time compile profile (src/main/baseline-prof.txt) on sideloaded installs too,
+    // so the first scrolls and animations after an update don't stutter while the JIT warms up.
+    implementation(libs.androidx.profileinstaller)
 
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.compose.ui.graphics)
+    // Clock and Breath fonts, downloaded once from Google Fonts through Play services.
+    implementation(libs.androidx.compose.ui.text.google.fonts)
     implementation(libs.androidx.compose.foundation)
     implementation(libs.androidx.compose.material3)
     implementation(libs.androidx.compose.material.icons)

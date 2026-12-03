@@ -15,12 +15,18 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 
+/** Names of the context homes, in the order Settings lists them. */
+val CONTEXTS = listOf("Morning", "Work", "Evening", "Weekend")
+
 private val Context.kiteStore: DataStore<Preferences> by preferencesDataStore(name = "kite")
 
 enum class ThemeMode(val label: String) { System("Auto"), Light("Light"), Dark("Dark") }
 
 /** Looks for the home screen search bar. */
 enum class SearchBarStyle(val label: String) { Glass("Glass"), Solid("Solid"), Outline("Outline"), Rainbow("Rainbow"), Compact("Compact") }
+
+/** Home clock looks; the names are stored, so don't rename them. */
+enum class ClockStyle(val label: String) { Modern("Modern"), Classic("Classic"), Bold("Bold"), Mono("Mono"), Minimal("Minimal") }
 
 enum class IconSize(val label: String, val dp: Int) { Small("Small", 44), Medium("Medium", 52), Large("Large", 60) }
 
@@ -80,6 +86,9 @@ data class Settings(
     val travelTimes: Boolean = false,
     val homeAddress: String = "",
     val workAddress: String = "",
+    /** "lat,lng" of the place picked on the map for [homeAddress] / [workAddress]; blank = not verified yet. */
+    val homePlace: String = "",
+    val workPlace: String = "",
     val trafficKey: String = "",
     val dotStyle: DotStyle = DotStyle.Dots,
     val autoAddApps: Boolean = true,
@@ -93,6 +102,21 @@ data class Settings(
     val searchContacts: Boolean = false,
     val showSuggestions: Boolean = true,
     val webEngine: WebEngine = WebEngine.System,
+    /** Linux mode: the whole home becomes a desktop shell with a terminal and a live system monitor. */
+    val linuxMode: Boolean = false,
+    /** Red-to-green charging animation with time to full, on the home screen. */
+    val chargingGlow: Boolean = true,
+    /** Separate home layouts for morning, work, evening and weekend, switched automatically. */
+    val contextHomes: Boolean = false,
+    /** Fingerprint of the home Wi-Fi (gateway + subnet + DNS, no location needed); empty = not set. */
+    val homeNetwork: String = "",
+    /** Icon labels and icons get a backing where the wallpaper behind them is busy or low-contrast. */
+    val contrastIcons: Boolean = true,
+    /** Three-line digest of unread notifications in the Today card (locked, hidden and secret ones left out). */
+    val todayDigest: Boolean = true,
+    val clockStyle: ClockStyle = ClockStyle.Modern,
+    /** First-run setup finished (true by default so the wizard never flashes up while settings load). */
+    val setupDone: Boolean = true,
 )
 
 data class LaunchStat(val count: Int, val lastLaunch: Long)
@@ -113,6 +137,10 @@ data class UserData(
     val blockedSuggestions: Set<String> = emptySet(),
     val renamed: Map<String, String> = emptyMap(),
     val stats: Map<String, LaunchStat> = emptyMap(),
+    /** Apps that show a 5-second breathing pause before opening. */
+    val mindful: Set<String> = emptySet(),
+    /** Which context home is showing ("Morning", "Work", "Evening", "Weekend"), or null. */
+    val contextName: String? = null,
 )
 
 object Keys {
@@ -153,6 +181,8 @@ object Keys {
     val travelTimes = booleanPreferencesKey("glance_travel")
     val homeAddress = stringPreferencesKey("home_address")
     val workAddress = stringPreferencesKey("work_address")
+    val homePlace = stringPreferencesKey("home_place")
+    val workPlace = stringPreferencesKey("work_place")
     val trafficKey = stringPreferencesKey("traffic_key")
     val dotStyle = stringPreferencesKey("dot_style")
     val autoAddApps = booleanPreferencesKey("auto_add_apps")
@@ -167,6 +197,18 @@ object Keys {
     val searchContacts = booleanPreferencesKey("search_contacts")
     val showSuggestions = booleanPreferencesKey("show_suggestions")
     val webEngine = stringPreferencesKey("web_engine")
+    val linuxMode = booleanPreferencesKey("linux_mode")
+    val chargingGlow = booleanPreferencesKey("charging_glow")
+    val contextHomes = booleanPreferencesKey("context_homes")
+    val homeNetwork = stringPreferencesKey("home_network")
+    val contrastIcons = booleanPreferencesKey("contrast_icons")
+    val todayDigest = booleanPreferencesKey("today_digest")
+    val clockStyle = stringPreferencesKey("clock_style")
+    val mindful = stringSetPreferencesKey("mindful")
+    val mindfulOpens = stringPreferencesKey("mindful_opens")
+    val contextName = stringPreferencesKey("context_name")
+    fun contextItems(name: String) = stringPreferencesKey("ctx_items_$name")
+    fun contextDock(name: String) = stringPreferencesKey("ctx_dock_$name")
 
     val workspace = stringPreferencesKey("workspace")
     val dock = stringPreferencesKey("dock")
@@ -185,6 +227,8 @@ private inline fun <reified T : Enum<T>> String?.toEnum(default: T): T =
 /** Everything Kite remembers, in one small DataStore file. App keys never contain tabs or newlines. */
 class Prefs(context: Context) {
     private val store = context.kiteStore
+    /** New installs get the setup wizard; people updating from an older version don't. */
+    private val freshInstall by lazy { app.kite.launcher.ui.setup.SetupGate.isFreshInstall(context) }
 
     val settings: Flow<Settings> = store.data.map { p ->
         Settings(
@@ -222,6 +266,8 @@ class Prefs(context: Context) {
             travelTimes = p[Keys.travelTimes] ?: false,
             homeAddress = p[Keys.homeAddress].orEmpty(),
             workAddress = p[Keys.workAddress].orEmpty(),
+            homePlace = p[Keys.homePlace].orEmpty(),
+            workPlace = p[Keys.workPlace].orEmpty(),
             trafficKey = p[Keys.trafficKey].orEmpty(),
             dotStyle = p[Keys.dotStyle].toEnum(DotStyle.Dots),
             autoAddApps = p[Keys.autoAddApps] ?: true,
@@ -235,6 +281,14 @@ class Prefs(context: Context) {
             searchContacts = p[Keys.searchContacts] ?: false,
             showSuggestions = p[Keys.showSuggestions] ?: true,
             webEngine = p[Keys.webEngine].toEnum(WebEngine.System),
+            linuxMode = p[Keys.linuxMode] ?: false,
+            chargingGlow = p[Keys.chargingGlow] ?: true,
+            contextHomes = p[Keys.contextHomes] ?: false,
+            homeNetwork = p[Keys.homeNetwork].orEmpty(),
+            contrastIcons = p[Keys.contrastIcons] ?: true,
+            todayDigest = p[Keys.todayDigest] ?: true,
+            clockStyle = p[Keys.clockStyle].toEnum(ClockStyle.Modern),
+            setupDone = p[app.kite.launcher.ui.setup.SetupKeys.setupDone] ?: !freshInstall,
         )
     }.distinctUntilChanged()
 
@@ -262,10 +316,16 @@ class Prefs(context: Context) {
                 val parts = entry.split('\t')
                 if (parts.size == 3) parts[0] to LaunchStat(parts[1].toIntOrNull() ?: 0, parts[2].toLongOrNull() ?: 0L) else null
             }.toMap(),
+            mindful = p[Keys.mindful].orEmpty(),
+            contextName = p[Keys.contextName],
         )
     }.distinctUntilChanged()
 
     suspend fun homeLayout(): HomeLayout = userData.first().layout
+
+    suspend fun flag(key: Preferences.Key<Boolean>): Boolean = store.data.first()[key] ?: false
+
+    suspend fun <T> value(key: Preferences.Key<T>): T? = store.data.first()[key]
 
     suspend fun <T> put(key: Preferences.Key<T>, value: T) {
         store.edit { it[key] = value }
@@ -342,6 +402,71 @@ class Prefs(context: Context) {
         }
     }
 
+    suspend fun setMindful(key: String, on: Boolean) {
+        store.edit {
+            val current = it[Keys.mindful].orEmpty()
+            it[Keys.mindful] = if (on) current + key else current - key
+        }
+    }
+
+    /** Counts one more open of [key] today and returns today's total (resets at midnight). */
+    suspend fun countMindfulOpen(key: String): Int {
+        var total = 0
+        val today = java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.US).format(java.util.Date())
+        store.edit {
+            val lines = it[Keys.mindfulOpens].orEmpty().split('\n')
+            val counts = if (lines.firstOrNull() == today) {
+                lines.drop(1).mapNotNull { l -> l.split('\t').takeIf { p -> p.size == 2 }?.let { p -> p[0] to (p[1].toIntOrNull() ?: 0) } }.toMap().toMutableMap()
+            } else mutableMapOf()
+            total = (counts[key] ?: 0) + 1
+            counts[key] = total
+            it[Keys.mindfulOpens] = (listOf(today) + counts.map { (k, v) -> "$k\t$v" }).joinToString("\n")
+        }
+        return total
+    }
+
+    /**
+     * Context homes: keeps the layout you were using as [from]'s, and brings up [to]'s (or keeps the current one the
+     * first time, so each context starts as a copy and learns from how you rearrange it). Returns true if it changed.
+     */
+    suspend fun switchContext(from: String?, to: String): Boolean {
+        var changed = false
+        store.edit {
+            if (from != null) {
+                it[Keys.contextItems(from)] = it[Keys.workspace].orEmpty()
+                it[Keys.contextDock(from)] = it[Keys.dock].orEmpty()
+            }
+            val items = it[Keys.contextItems(to)]
+            val dock = it[Keys.contextDock(to)]
+            if (items != null && dock != null && (items != it[Keys.workspace] || dock != it[Keys.dock])) {
+                it[Keys.workspace] = items
+                it[Keys.dock] = dock
+                changed = true
+            }
+            it[Keys.contextName] = to
+        }
+        return changed
+    }
+
+    /** Widget ids placed in any context's saved layout (so cleaning up never deletes another context's widgets). */
+    suspend fun contextWidgetIds(): Set<Int> {
+        val p = store.data.first()
+        return CONTEXTS.flatMap { name ->
+            HomeLayout.decode(p[Keys.contextItems(name)], null).items.flatMap { it.widgetIds }
+        }.toSet()
+    }
+
+    /** Forget every learned context layout (the current home stays as it is). */
+    suspend fun resetContexts() {
+        store.edit { p ->
+            CONTEXTS.forEach { name ->
+                p.remove(Keys.contextItems(name))
+                p.remove(Keys.contextDock(name))
+            }
+            p.remove(Keys.contextName)
+        }
+    }
+
     suspend fun recordLaunch(key: String) {
         store.edit {
             val current = it[Keys.stats].orEmpty()
@@ -356,3 +481,7 @@ class Prefs(context: Context) {
         }
     }
 }
+
+/** Where drive times go: the exact place picked on the map ("geo:lat,lng"), else the typed address (older setups). */
+val Settings.homeDest: String get() = if (homePlace.isNotBlank()) "geo:$homePlace" else homeAddress
+val Settings.workDest: String get() = if (workPlace.isNotBlank()) "geo:$workPlace" else workAddress

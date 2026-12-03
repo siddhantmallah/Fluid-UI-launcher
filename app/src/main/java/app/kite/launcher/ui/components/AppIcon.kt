@@ -1,5 +1,6 @@
 package app.kite.launcher.ui.components
 
+import androidx.compose.ui.draw.drawBehind
 import android.content.pm.ShortcutInfo
 import androidx.compose.foundation.Image
 import androidx.compose.material.icons.filled.Lock
@@ -132,6 +133,9 @@ private fun IconImage(bitmap: ImageBitmap?, size: Dp, modifier: Modifier) {
  * Icon + label. Tap opens, long-press opens the app menu, long-press-and-move starts a drag
  * (when [onDragStart] is set). Reports icon bounds so the app can zoom out of its icon.
  */
+/** Per-cell look from contrast-aware icons (null: use the screen-wide colour). */
+val LocalCellTone = androidx.compose.runtime.compositionLocalOf<app.kite.launcher.data.CellTone?> { null }
+
 @Composable
 fun AppTile(
     app: AppItem,
@@ -194,20 +198,43 @@ fun AppTile(
             spring(dampingRatio = 0.42f, stiffness = 650f),
             label = "squish",
         )
-        Box(ring.graphicsLayer { scaleX = squish; scaleY = squish }, contentAlignment = Alignment.Center) {
+        val tone = LocalCellTone.current
+        val plate = tone?.plate
+        Box(
+            ring
+                .graphicsLayer { scaleX = squish; scaleY = squish }
+                // Contrast-aware: a soft halo separates the icon from a busy patch of wallpaper.
+                .then(
+                    if (plate != null) Modifier.drawBehind {
+                        drawCircle(
+                            androidx.compose.ui.graphics.Brush.radialGradient(
+                                listOf(plate, plate.copy(alpha = plate.alpha * 0.5f), androidx.compose.ui.graphics.Color.Transparent),
+                                center, size.minDimension * 0.78f,
+                            ),
+                            radius = size.minDimension * 0.78f,
+                        )
+                    } else Modifier,
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
             AppIcon(app.entry, if (suggested) iconSize - 8.dp else iconSize, themed, Modifier.onGloballyPositioned { iconCoords.value = it })
             if (!LocalQuiet.current) NotificationBadge(badge, iconSize, Modifier.align(Alignment.TopEnd).offset(x = 3.dp, y = (-3).dp))
             if (app.locked) LockBadge(iconSize, Modifier.align(Alignment.BottomEnd).offset(x = 3.dp, y = 3.dp))
         }
         if (showLabel) {
+            val tinted = tone?.text
+            val tintedColor by androidx.compose.animation.animateColorAsState(tinted ?: LocalContentColor.current, label = "labelTone")
             Text(
                 text = app.label,
-                style = MaterialTheme.typography.labelMedium.copy(shadow = labelShadow),
-                color = LocalContentColor.current,
+                // With a plate behind the label, a shadow only muddies it.
+                style = MaterialTheme.typography.labelMedium.copy(shadow = if (plate != null) null else labelShadow),
+                color = tintedColor,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 textAlign = TextAlign.Center,
-                modifier = Modifier.padding(top = 6.dp, start = 2.dp, end = 2.dp),
+                modifier = Modifier
+                    .padding(top = 6.dp, start = 2.dp, end = 2.dp)
+                    .then(if (plate != null) Modifier.clip(RoundedCornerShape(8.dp)).background(plate).padding(horizontal = 5.dp, vertical = 1.dp) else Modifier),
             )
         }
     }

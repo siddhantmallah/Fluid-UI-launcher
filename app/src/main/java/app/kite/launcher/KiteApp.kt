@@ -22,11 +22,32 @@ class KiteApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        // First: swaps in a pending restore before anything opens DataStore or SharedPreferences.
+        app.kite.launcher.backup.Backup.onAppStart(this)
         app.kite.launcher.system.AppLock.start(this, prefs)
         // The accessibility helper reads the volume panel style from here.
         kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main.immediate).launch {
             prefs.settings.map { it.volumeStyle }.distinctUntilChanged().collect { app.kite.launcher.system.VolumePanel.style = it }
         }
+        // Day & night wallpapers, and stepping aside for a live (video) wallpaper: check each time the home
+        // screen comes back. Cheap when nothing changed.
+        registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
+            override fun onActivityResumed(activity: android.app.Activity) {
+                if (activity is MainActivity) app.kite.launcher.data.WallpaperStore.refresh(this@KiteApp)
+            }
+            override fun onActivityCreated(activity: android.app.Activity, savedInstanceState: android.os.Bundle?) = Unit
+            override fun onActivityStarted(activity: android.app.Activity) = Unit
+            override fun onActivityPaused(activity: android.app.Activity) = Unit
+            override fun onActivityStopped(activity: android.app.Activity) = Unit
+            override fun onActivitySaveInstanceState(activity: android.app.Activity, outState: android.os.Bundle) = Unit
+            override fun onActivityDestroyed(activity: android.app.Activity) = Unit
+        })
+    }
+
+    /** Dark mode switched on or off (MainActivity handles uiMode itself, so this is where we hear about it). */
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        app.kite.launcher.data.WallpaperStore.refresh(this, newConfig)
     }
 }
 

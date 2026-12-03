@@ -28,6 +28,7 @@ import app.kite.launcher.ai.KiteAI
 import app.kite.launcher.data.DrawerGroupData
 import app.kite.launcher.data.ProfileKind
 import app.kite.launcher.data.folderRef
+import app.kite.launcher.data.isWidgetLike
 import android.content.pm.ShortcutInfo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -37,6 +38,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
@@ -47,7 +49,7 @@ import kotlinx.coroutines.withContext
 import java.text.Collator
 
 /** An app as the user sees it: with their custom name, hidden and locked flags applied. */
-data class AppItem(val entry: AppEntry, val label: String, val hidden: Boolean, val locked: Boolean = false) {
+data class AppItem(val entry: AppEntry, val label: String, val hidden: Boolean, val locked: Boolean = false, val mindful: Boolean = false) {
     val key: String get() = entry.key
     val lockKey: String get() = AppLock.keyFor(entry)
 }
@@ -69,7 +71,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     val apps: StateFlow<List<AppItem>> = combine(repo.apps, userData) { list, data ->
         val collator = Collator.getInstance()
-        list.map { AppItem(it, data.renamed[it.key] ?: it.label, it.key in data.hidden, AppLock.keyFor(it) in data.locked) }
+        list.map { AppItem(it, data.renamed[it.key] ?: it.label, it.key in data.hidden, AppLock.keyFor(it) in data.locked, it.key in data.mindful) }
             .sortedWith(compareBy(collator) { it.label })
     }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
@@ -135,8 +137,23 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             fallbackPackages.value = withContext(Dispatchers.IO) { repo.defaultFavoritePackages() } + "com.android.vending"
             seedHomeIfNeeded()
+            centreClocksOnce()
             val layout = prefs.userData.first().layout
-            widgets.cleanup(layout.items.filter { it.type == ItemType.Widget }.map { it.widgetId }.toSet())
+            // Widgets saved in other context homes stay bound too.
+            widgets.cleanup(layout.widgetIds() + prefs.contextWidgetIds())
+        }
+        // Context homes: swap to the Morning / Work / Evening / Weekend layout when the context changes.
+        viewModelScope.launch {
+            settings.map { it.contextHomes to it }.distinctUntilChanged().collectLatest { (on, s) ->
+                if (!on) return@collectLatest
+                while (true) {
+                    val atHome = withContext(Dispatchers.IO) { app.kite.launcher.system.ContextHomes.isAtHome(getApplication(), s) }
+                    val name = app.kite.launcher.system.ContextHomes.current(s, java.util.Calendar.getInstance(), atHome)
+                    val current = prefs.userData.first().contextName
+                    if (name != current && prefs.switchContext(current, name)) toast("Switched to your $name home")
+                    kotlinx.coroutines.delay(60_000L - System.currentTimeMillis() % 60_000L + 500)
+                }
+            }
         }
         refreshUsage()
         watchNewInstalls()
@@ -160,6 +177,25 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 kotlinx.coroutines.delay(30_000)
             }
         }
+    }
+
+    /** 1.3: the clock is centred now; widen (or at least centre) clocks placed against the left edge before. */
+    private suspend fun centreClocksOnce() {
+        val key = androidx.datastore.preferences.core.booleanPreferencesKey("clock_centred_v1")
+        if (prefs.flag(key)) return
+        val s = prefs.settings.first()
+        val c = s.homeColumns
+        prefs.updateHome { layout ->
+            layout.items.filter { it.type == ItemType.Clock && it.w < c }.fold(layout) { acc, item ->
+                val mid = (c - item.w) / 2
+                when {
+                    acc.fits(0, item.y, c, item.h, c, s.homeRows, except = item.id, page = item.page) -> acc.update(item.id) { it.copy(x = 0, w = c) }
+                    item.x != mid && acc.fits(mid, item.y, item.w, item.h, c, s.homeRows, except = item.id, page = item.page) -> acc.update(item.id) { it.copy(x = mid) }
+                    else -> acc
+                }
+            }
+        }
+        prefs.put(key, true)
     }
 
     private suspend fun seedHomeIfNeeded() {
@@ -245,8 +281,10 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun builtinSize(type: ItemType): Pair<Int, Int> = when (type) {
-        ItemType.Clock -> minOf(cols, 4) to 2
+        ItemType.Clock -> cols to 2 // full width, so the centred clock sits in the middle
         ItemType.Today -> cols to 2 // grows with weather and events; resize for the hourly strip
+        ItemType.Health -> cols to 2
+        ItemType.Pet -> minOf(cols, 2) to 2
         else -> cols to 1
     }
 
@@ -266,7 +304,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun removeItem(item: HomeItem) = viewModelScope.launch {
-        if (item.type == ItemType.Widget) widgets.delete(item.widgetId)
+        item.widgetIds.forEach(widgets::delete) // a widget's own id, or every widget in a stack
         if (item.type == ItemType.Shortcut) repo.unpinShortcut(item)
         prefs.updateHome { layout ->
             // Apps and folders can come back with a shake (widgets can't — their data is gone).
@@ -326,6 +364,12 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             // Dropping an app onto an app makes a folder; onto a folder adds it — like Pixel.
             val occupant = layout.items.firstOrNull { it.page == page && it.id != except && it.overlaps(x, y, 1, 1) }
             val app = payload.app
+            // A widget dropped right onto one of the same size: the two become a stack.
+            val stackOn = plan?.stackWith
+            if (stackOn != null && payload is DragPayload.FromWorkspace && payload.item.type.isWidgetLike) {
+                val target = layout.items.firstOrNull { it.id == stackOn && it.page == page && it.type.isWidgetLike }
+                if (target != null && target.id != payload.item.id) return@updateHome layout.stackOnto(target.id, payload.item.id)
+            }
             // The live preview decides: merge only if it showed the merge, otherwise the occupant made room.
             val mergeAllowed = plan?.merge ?: true
             if (mergeAllowed && payload.isApp && app != null && occupant != null && (occupant.type == ItemType.App || occupant.type == ItemType.Folder)) {
@@ -710,6 +754,28 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     fun setIconOverride(app: AppItem, spec: String?) = viewModelScope.launch { prefs.setIconOverride(app.key, spec) }
 
     fun setLocked(app: AppItem, locked: Boolean) = viewModelScope.launch { prefs.setLocked(app.lockKey, locked) }
+
+    /** Long-press "Pause before opening": a 5-second breath and today's open count before the app starts. */
+    fun toggleMindful(app: AppItem) = viewModelScope.launch {
+        prefs.setMindful(app.key, !app.mindful)
+        toast(if (app.mindful) "${app.label} opens straight away again" else "${app.label} now opens after a short pause")
+    }
+
+    suspend fun countMindfulOpen(app: AppItem): Int = prefs.countMindfulOpen(app.key)
+
+    /** Remember the Wi-Fi you're on now as home (for context homes). */
+    fun rememberHomeWifi() = viewModelScope.launch {
+        val print = withContext(Dispatchers.IO) { app.kite.launcher.system.ContextHomes.wifiFingerprint(getApplication()) }
+        if (print == null) toast("Connect to your home Wi-Fi first") else {
+            prefs.put(app.kite.launcher.data.Keys.homeNetwork, print)
+            toast("This Wi-Fi is now home")
+        }
+    }
+
+    fun resetContextHomes() = viewModelScope.launch {
+        prefs.resetContexts()
+        toast("Context homes will learn again from now")
+    }
 
     /** Long-press "Lock" / "Unlock": locking is instant; removing a lock asks for your fingerprint, face or PIN first. */
     fun toggleLock(app: AppItem) {

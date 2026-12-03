@@ -1,0 +1,4 @@
+# Ahead-of-time compile all of Fluid AI's own code: the home screen, drawer, gestures and animations
+# run on every unlock, so they should never wait for the JIT. Compose and AndroidX ship their own profiles.
+HSPLapp/kite/launcher/**->**(**)**
+Lapp/kite/launcher/**;

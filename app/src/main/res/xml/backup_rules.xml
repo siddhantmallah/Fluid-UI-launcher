@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Android Auto Backup on Android 11 and older (Android 12+ reads data_extraction_rules.xml).
+    Only what restores your setup: backup_state/ holds a small snapshot of settings, home layout and widget
+    providers (API keys and other secret-like values are left out of it), plus your own pictures. The live
+    DataStore and SharedPreferences files are not backed up directly; the snapshot replaces them on the first
+    start after a reinstall. Caches and no_backup/ are never included.
+-->
+<full-backup-content>
+    <include domain="file" path="backup_state/" />
+    <include domain="file" path="kite_wallpaper.jpg" />
+    <include domain="file" path="kite_wallpaper_light.jpg" />
+    <include domain="file" path="kite_wallpaper_dark.jpg" />
+    <include domain="file" path="icons/" />
+    <include domain="file" path="wallpapers/" />
+</full-backup-content>

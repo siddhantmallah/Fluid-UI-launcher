@@ -1,5 +1,6 @@
 package app.kite.launcher.ui
 
+import app.kite.launcher.ui.fluid.glassSource
 import app.kite.launcher.ui.fluid.FluidSensors
 import app.kite.launcher.ui.fluid.FluidSensorEffect
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -127,6 +128,7 @@ import app.kite.launcher.data.Settings
 import app.kite.launcher.ui.fluid.gooEffect
 import app.kite.launcher.ui.home.AppPickerDialog
 import app.kite.launcher.ui.home.FolderIcon
+import app.kite.launcher.ui.home.PauseRequest
 import kotlinx.coroutines.launch
 import android.view.WindowManager
 import androidx.compose.animation.core.Animatable
@@ -148,6 +150,16 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.CancellationException
 import kotlin.math.roundToInt
 
+/** The full-screen wallpaper picker, opened from the home menu or the setup wizard. */
+object WallpaperPickerHost {
+    val open = mutableStateOf(false)
+}
+
+/** Full-screen pages over the home (setup, wallpapers) set this so the home doesn't recolour the status bar under them. */
+object BarOverride {
+    val light = mutableStateOf<Boolean?>(null)
+}
+
 /** [onAddWidget] binds (and configures) a widget via the activity, then places it. */
 @Composable
 fun LauncherRoot(vm: LauncherViewModel, onAddWidget: (AppWidgetProviderInfo, Int, Int, app.kite.launcher.data.Spot?) -> Unit) {
@@ -163,7 +175,48 @@ fun LauncherRoot(vm: LauncherViewModel, onAddWidget: (AppWidgetProviderInfo, Int
             LocalDotStyle provides settings.dotStyle,
             LocalFluid provides settings.fluidDesign,
         ) {
-            LauncherContent(vm, onAddWidget)
+            Box(Modifier.fillMaxSize()) {
+                LauncherContent(vm, onAddWidget)
+                // First-run setup over the home screen; "Run setup again" in Settings brings it back.
+                var setupClosed by remember { mutableStateOf(false) }
+                LaunchedEffect(settings.setupDone) { if (!settings.setupDone) setupClosed = false }
+                val photoPicker = androidx.activity.compose.rememberLauncherForActivityResult(
+                    androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia(),
+                ) { uri ->
+                    if (uri != null) app.kite.launcher.data.WallpaperStore.apply(context, uri) { ok ->
+                        app.kite.launcher.system.SystemActions.toast(context, if (ok) "Moving wallpaper on" else "Couldn't read that picture")
+                    }
+                }
+                AnimatedVisibility(
+                    visible = !settings.setupDone && !setupClosed,
+                    enter = fadeIn(tween(300)),
+                    exit = fadeOut(tween(450)) + androidx.compose.animation.scaleOut(targetScale = 1.04f),
+                ) {
+                    app.kite.launcher.ui.setup.SetupWizard(
+                        vm,
+                        onPickWallpaper = { WallpaperPickerHost.open.value = true },
+                        onDone = { setupClosed = true },
+                        initialClockStyle = settings.clockStyle.name,
+                    )
+                }
+                AnimatedVisibility(
+                    visible = WallpaperPickerHost.open.value,
+                    enter = fadeIn(tween(260)) + androidx.compose.animation.scaleIn(initialScale = 0.96f),
+                    exit = fadeOut(tween(220)),
+                ) {
+                    app.kite.launcher.ui.wallpaper.WallpaperPicker(
+                        onDismiss = { WallpaperPickerHost.open.value = false },
+                        onPickPhoto = {
+                            WallpaperPickerHost.open.value = false
+                            photoPicker.launch(
+                                androidx.activity.result.PickVisualMediaRequest(
+                                    androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly,
+                                ),
+                            )
+                        },
+                    )
+                }
+            }
         }
     }
 }
@@ -305,6 +358,19 @@ private fun LauncherContent(vm: LauncherViewModel, onAddWidget: (AppWidgetProvid
     // ---- Kite-drawn wallpaper (pans with pages on every phone, incl. Samsung) ----
     val ownWallpaper by WallpaperStore.image.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) { WallpaperStore.load(context) }
+    // Contrast-aware icons: read the system wallpaper's brightness (when allowed) now and whenever it changes.
+    DisposableEffect(settings.contrastIcons, ownWallpaper == null) {
+        val wm = WallpaperManager.getInstance(context)
+        val listener = WallpaperManager.OnColorsChangedListener { _, which ->
+            if (which and WallpaperManager.FLAG_SYSTEM != 0) scope.launch { app.kite.launcher.data.WallpaperLuma.loadSystem(context) }
+        }
+        val watch = settings.contrastIcons && ownWallpaper == null && Build.VERSION.SDK_INT >= 27
+        if (watch) {
+            scope.launch { app.kite.launcher.data.WallpaperLuma.loadSystem(context) }
+            runCatching { wm.addOnColorsChangedListener(listener, Handler(Looper.getMainLooper())) }
+        }
+        onDispose { if (watch) runCatching { wm.removeOnColorsChangedListener(listener) } }
+    }
 
     // ---- Unfurl: coming back from an app, the home screen springs back in from the middle ----
     val unfurl = remember { Animatable(1f) }
@@ -378,7 +444,9 @@ private fun LauncherContent(vm: LauncherViewModel, onAddWidget: (AppWidgetProvid
             ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         }
     }
-    val darkText = rememberWallpaperPrefersDarkText()
+    // Dark labels only in light mode: in dark mode the wallpaper is dimmed and labels stay white.
+    val darkText = rememberWallpaperPrefersDarkText() &&
+        !app.kite.launcher.ui.theme.isDarkTheme(settings) && !androidx.compose.foundation.isSystemInDarkTheme()
     val lensIntent = remember { SystemActions.lensIntent(context) }
 
     LaunchedEffect(vm) {
@@ -419,7 +487,7 @@ private fun LauncherContent(vm: LauncherViewModel, onAddWidget: (AppWidgetProvid
 
     // System bar icons: match the wallpaper on home, the theme on panels.
     val panelIsLight = MaterialTheme.colorScheme.surface.luminance() > 0.5f
-    val lightBars = if (searchOpen || drawerMostlyOpen) panelIsLight else darkText
+    val lightBars = BarOverride.light.value ?: if (searchOpen || drawerMostlyOpen) panelIsLight else darkText
     val window = activity?.window
     if (window != null) {
         SideEffect {
@@ -430,7 +498,14 @@ private fun LauncherContent(vm: LauncherViewModel, onAddWidget: (AppWidgetProvid
         }
     }
 
-    fun launchApp(app: AppItem, bounds: Rect?) {
+    var pausing by remember { mutableStateOf<PauseRequest?>(null) }
+
+    fun openApp(app: AppItem, bounds: Rect?, pause: Boolean) {
+        // Pause before distracting apps: a breath and today's count first, then the app.
+        if (pause && app.mindful) {
+            scope.launch { pausing = PauseRequest(app, bounds, vm.countMindfulOpen(app)) }
+            return
+        }
         val profile = profiles.firstOrNull { it.user == app.entry.user }
         if (profile?.quiet == true) {
             if (!vm.repo.setQuietMode(profile.user, false)) {
@@ -449,6 +524,8 @@ private fun LauncherContent(vm: LauncherViewModel, onAddWidget: (AppWidgetProvid
             vm.refreshApps()
         }
     }
+
+    fun launchApp(app: AppItem, bounds: Rect?) = openApp(app, bounds, pause = true)
 
     // Google Lens: Google only lets its own apps open the live Lens camera, so Kite takes the photo with
     // your camera and hands it to Lens (the standalone Lens app, when installed, opens directly).
@@ -585,12 +662,44 @@ private fun LauncherContent(vm: LauncherViewModel, onAddWidget: (AppWidgetProvid
     BackHandler(enabled = searchOpen) { searchOpen = false }
     BackHandler(enabled = resizingId != null) { resizingId = null }
 
+    // ---- Liquid Glass: record the wallpaper (and the home screen) so glass can refract what's behind it ----
+    val wallLayer = androidx.compose.ui.graphics.rememberGraphicsLayer()
+    val homeLayer = androidx.compose.ui.graphics.rememberGraphicsLayer()
+    val systemWall by app.kite.launcher.ui.fluid.SystemWallpaper.image.collectAsStateWithLifecycle()
+    DisposableEffect(ownWallpaper == null) {
+        val wm = WallpaperManager.getInstance(context)
+        val listener = WallpaperManager.OnColorsChangedListener { _, which ->
+            if (which and WallpaperManager.FLAG_SYSTEM != 0) scope.launch { app.kite.launcher.ui.fluid.SystemWallpaper.load(context) }
+        }
+        val watch = ownWallpaper == null && app.kite.launcher.ui.fluid.lensSupported
+        if (watch) {
+            scope.launch { app.kite.launcher.ui.fluid.SystemWallpaper.load(context) }
+            runCatching { wm.addOnColorsChangedListener(listener, Handler(Looper.getMainLooper())) }
+        }
+        onDispose { if (watch) runCatching { wm.removeOnColorsChangedListener(listener) } }
+    }
+    val wallReady = app.kite.launcher.ui.fluid.lensSupported && !settings.linuxMode && (ownWallpaper != null || systemWall != null)
+    val wallBackdrop = remember(wallReady) { if (wallReady) app.kite.launcher.ui.fluid.GlassBackdrop(listOf(wallLayer)) else null }
+    // Over the home screen, floating glass (menus, folders) also bends the icons and widgets under it.
+    val overlayBackdrop = remember(wallReady) {
+        if (!wallReady) null else app.kite.launcher.ui.fluid.GlassBackdrop(listOf(wallLayer), listOf(homeLayer)) { drawer.progress == 0f }
+    }
+    CompositionLocalProvider(app.kite.launcher.ui.fluid.LocalGlassBackdrop provides overlayBackdrop) {
     Box(
         Modifier
             .fillMaxSize()
             .peakRefreshRate()
             .onSizeChanged { drawer.heightPx = it.height.toFloat() },
     ) {
+        if (settings.linuxMode) {
+            app.kite.launcher.ui.linux.LinuxHome(
+                apps = apps.filterNot { it.hidden },
+                onLaunch = { app, bounds -> launchApp(app, bounds) },
+                onExit = { vm.putSetting(app.kite.launcher.data.Keys.linuxMode, false) },
+                onOpenSettings = { SystemActions.start(context, android.content.Intent(context, app.kite.launcher.ui.settings.SettingsActivity::class.java)) },
+                onOpenNotifications = { SystemActions.expandNotifications(context) },
+            )
+        } else {
         ownWallpaper?.let { image ->
             KiteWallpaper(
                 image = image,
@@ -607,9 +716,10 @@ private fun LauncherContent(vm: LauncherViewModel, onAddWidget: (AppWidgetProvid
                     val overlay = if (!drag.active && (menu != null || openFolderId != null || openGroupId != null)) 0.6f else 0f
                     if (!fluid) 0f else maxOf(drawer.progress, searchReveal.value.coerceIn(0f, 1f), overlay)
                 },
+                modifier = Modifier.glassSource(if (wallReady) wallLayer else null),
             )
-        }
-        CompositionLocalProvider(LocalUnfurl provides unfurlValue) {
+        } ?: systemWall?.takeIf { wallReady }?.let { app.kite.launcher.ui.fluid.SystemWallpaperSource(wallLayer, it) }
+        CompositionLocalProvider(LocalUnfurl provides unfurlValue, app.kite.launcher.ui.fluid.LocalGlassBackdrop provides wallBackdrop) {
         HomeScreen(
             workspace = workspace,
             dock = dock,
@@ -623,6 +733,9 @@ private fun LauncherContent(vm: LauncherViewModel, onAddWidget: (AppWidgetProvid
             modifier = Modifier
                 .graphicsLayer {
                     val p = drawer.progress
+                    // Fade each draw rather than the whole screen through an offscreen buffer: allocating and
+                    // filling a full-screen buffer as the drawer starts cost a dropped frame every time.
+                    compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
                     // Fade the home screen away under the drawer and under the search glass.
                     val s = searchReveal.value.coerceIn(0f, 1f)
                     alpha = (1f - p) * (1f - s)
@@ -651,10 +764,17 @@ private fun LauncherContent(vm: LauncherViewModel, onAddWidget: (AppWidgetProvid
                         resizingId = null
                         homeMenu = true
                     },
-                ),
+                )
+                .glassSource(if (wallReady) homeLayer else null),
         )
         }
+        if (settings.chargingGlow) {
+            app.kite.launcher.ui.home.ChargingGlow(
+                Modifier.graphicsLayer { alpha = (1f - drawer.progress) * (1f - searchReveal.value.coerceIn(0f, 1f)) },
+            )
+        }
 
+        CompositionLocalProvider(app.kite.launcher.ui.fluid.LocalGlassBackdrop provides wallBackdrop) {
         AppDrawer(
             controller = drawer,
             apps = apps,
@@ -694,6 +814,8 @@ private fun LauncherContent(vm: LauncherViewModel, onAddWidget: (AppWidgetProvid
                 alpha = if (p == 0f) 0f else 1f
             },
         )
+        }
+        app.kite.launcher.ui.drawer.DrawerBuddy(drawer) // The buddy hangs from the camera while the drawer is open
 
         if (fluid && gooSupported) {
             // Search drips out of the camera hole and spreads into a glass panel.
@@ -872,6 +994,18 @@ private fun LauncherContent(vm: LauncherViewModel, onAddWidget: (AppWidgetProvid
                 )
             }
         }
+        }
+        pausing?.let { request ->
+            app.kite.launcher.ui.home.MindfulPause(
+                request = request,
+                onOpen = {
+                    pausing = null
+                    openApp(request.app, request.bounds, pause = false)
+                },
+                onCancel = { pausing = null },
+            )
+        }
+    }
     }
 
     menu?.takeIf { !(fluid && gooSupported && it.anchor != null) }?.let { target ->
@@ -926,6 +1060,11 @@ private fun LauncherContent(vm: LauncherViewModel, onAddWidget: (AppWidgetProvid
     val canUndoTidy by vm.canUndoTidy.collectAsStateWithLifecycle()
     if (homeMenu) {
         HomeMenuSheet(
+            onWallpapers = { WallpaperPickerHost.open.value = true },
+            onLinux = {
+                vm.putSetting(app.kite.launcher.data.Keys.linuxMode, true)
+                SystemActions.toast(context, "Linux mode on · type exit in the terminal to leave")
+            },
             quiet = settings.quietMode,
             onQuiet = {
                 vm.putSetting(app.kite.launcher.data.Keys.quietMode, !settings.quietMode)
@@ -951,6 +1090,8 @@ private fun LauncherContent(vm: LauncherViewModel, onAddWidget: (AppWidgetProvid
                 val label = when (type) {
                     ItemType.Today -> "Today"
                     ItemType.Clock -> "Clock"
+                    ItemType.Health -> "System health"
+                    ItemType.Pet -> "Buddy"
                     else -> "At a Glance"
                 }
                 placing = app.kite.launcher.ui.home.WidgetPlacementRequest(label, w, h, builtin = type)

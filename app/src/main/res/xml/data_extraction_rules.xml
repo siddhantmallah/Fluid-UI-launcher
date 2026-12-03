@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Android 12+: Google account backup and phone-to-phone transfer. Same contents as backup_rules.xml:
+    the settings snapshot in backup_state/ (no API keys) and your own pictures; never caches or no_backup/.
+-->
+<data-extraction-rules>
+    <cloud-backup>
+        <include domain="file" path="backup_state/" />
+        <include domain="file" path="kite_wallpaper.jpg" />
+        <include domain="file" path="kite_wallpaper_light.jpg" />
+        <include domain="file" path="kite_wallpaper_dark.jpg" />
+        <include domain="file" path="icons/" />
+        <include domain="file" path="wallpapers/" />
+    </cloud-backup>
+    <device-transfer>
+        <include domain="file" path="backup_state/" />
+        <include domain="file" path="kite_wallpaper.jpg" />
+        <include domain="file" path="kite_wallpaper_light.jpg" />
+        <include domain="file" path="kite_wallpaper_dark.jpg" />
+        <include domain="file" path="icons/" />
+        <include domain="file" path="wallpapers/" />
+    </device-transfer>
+</data-extraction-rules>

@@ -19,11 +19,17 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- App lock: fingerprint / face before opening a locked app. -->
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+    <!-- Breath screen: a soft haptic swell while you breathe in (no prompt, normal permission). -->
+    <uses-permission android:name="android.permission.VIBRATE" />
     <!-- Moving wallpaper: the picked photo also becomes the system wallpaper. -->
     <uses-permission android:name="android.permission.SET_WALLPAPER" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <!-- and your next calendar event. -->
     <uses-permission android:name="android.permission.READ_CALENDAR" />
+    <!-- Context homes: recognise your home Wi-Fi by its router and subnet (no location needed). -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- "Silence my phone until my meeting ends": Do Not Disturb, only after you allow it in system settings. -->
+    <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
     <!-- Optional "Usage access" for smarter dock suggestions (granted by you in system settings). -->
     <uses-permission
         android:name="android.permission.PACKAGE_USAGE_STATS"
@@ -37,6 +43,12 @@
         </intent>
         <!-- Search bar: the Google app's Lens, or the standalone Lens app. -->
         <package android:name="com.google.android.googlequicksearchbox" />
+        <!-- Google Fonts provider (clock and Breath fonts). -->
+        <package android:name="com.google.android.gms" />
+        <!-- Linux mode hands commands to these terminals when they're installed. -->
+        <package android:name="com.termux" />
+        <package android:name="com.offsec.nethunter" />
+        <package android:name="com.offsec.nhterm" />
         <package android:name="com.google.ar.lens" />
         <!-- "Identify song": hand off to Google's song search or Shazam (Kite itself never uses the mic). -->
         <package android:name="com.shazam.android" />
@@ -108,6 +120,8 @@
     <application
         android:name=".KiteApp"
         android:allowBackup="true"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:fullBackupContent="@xml/backup_rules"
         android:enableOnBackInvokedCallback="true"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
@@ -192,6 +206,24 @@
                 android:resource="@xml/accessibility_service" />
         </service>
 
+        <!-- Fluid AI's video wallpaper: plays a video the user picked, muted and looping, as a live wallpaper. -->
+        <service
+            android:name=".system.VideoWallpaperService"
+            android:exported="true"
+            android:label="@string/video_wallpaper_label"
+            android:permission="android.permission.BIND_WALLPAPER">
+            <intent-filter>
+                <action android:name="android.service.wallpaper.WallpaperService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.wallpaper"
+                android:resource="@xml/video_wallpaper" />
+        </service>
+
+        <!-- Ends a "silence until …" command at its time. -->
+        <receiver
+            android:name=".ai.Commands$SilenceEndReceiver"
+            android:exported="false" />
         <!-- Shares the photo taken for Google Lens with Google's app (read-only, one file). -->
         <provider
             android:name="androidx.core.content.FileProvider"

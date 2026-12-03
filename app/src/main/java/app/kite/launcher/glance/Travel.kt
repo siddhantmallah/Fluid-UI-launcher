@@ -56,6 +56,11 @@ object Travel {
     }
 
     private suspend fun geocode(context: Context, address: String): Place? {
+        // A place picked on the map: exact coordinates, nothing to look up.
+        if (address.startsWith("geo:")) {
+            val (lat, lng) = address.removePrefix("geo:").split(',').mapNotNull { it.trim().toDoubleOrNull() }.takeIf { it.size == 2 } ?: return null
+            return Place(lat, lng)
+        }
         val key = address.trim().lowercase()
         places[key]?.let { return it }
         // Don't hammer the geocoder for an address it couldn't find recently.

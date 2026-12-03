@@ -32,6 +32,16 @@ import androidx.core.graphics.drawable.toBitmap
 import androidx.lifecycle.lifecycleScope
 import app.kite.launcher.data.HomeEditor
 import app.kite.launcher.data.ItemType
+import app.kite.launcher.data.StackChild
+import app.kite.launcher.data.isWidgetLike
+import app.kite.launcher.ui.home.homeWidgetLabel
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Layers
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.runtime.remember
+import androidx.compose.ui.text.style.TextOverflow
 import app.kite.launcher.data.Settings
 import app.kite.launcher.kite
 import app.kite.launcher.system.SystemActions
@@ -40,6 +50,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.withContext
 
 /**
@@ -50,6 +61,8 @@ class AddItemActivity : ComponentActivity() {
     private var request: LauncherApps.PinItemRequest? = null
     private var pendingWidgetId = -1
     private var pendingSpan = 1 to 1
+    /** Join this widget or stack instead of taking a new spot ("Stack with …"). */
+    private var pendingStack: Long? = null
 
     private val bindWidget = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         if (result.resultCode == RESULT_OK) completeWidget() else cancelWidget()
@@ -64,7 +77,8 @@ class AddItemActivity : ComponentActivity() {
             return
         }
         request = req
-        val settings = runCatching { runBlocking { kite.prefs.settings.first() } }.getOrDefault(Settings())
+        val settings = // Bounded: never long enough to freeze the app if the store is busy.
+        runCatching { runBlocking { withTimeoutOrNull(1500) { kite.prefs.settings.first() } } }.getOrNull() ?: Settings()
         val shortcut = req.shortcutInfo
         val widget = req.getAppWidgetProviderInfo(this)
 
@@ -84,6 +98,10 @@ class AddItemActivity : ComponentActivity() {
                     )
                     widget != null -> AddDialog(
                         title = "Add widget to home screen?",
+                        // Same-size widgets already on the home screen: offer to stack with one of them.
+                        alternatives = remember {
+                            stackTargets(widget, settings).map { (id, name) -> "Stack with $name" to { addWidget(widget, settings, stackInto = id) } }
+                        },
                         label = widget.loadLabel(packageManager),
                         loadImage = {
                             (widget.loadPreviewImage(this, 0) ?: widget.loadIcon(this, 0))?.let { d ->
@@ -113,12 +131,27 @@ class AddItemActivity : ComponentActivity() {
         }
     }
 
-    private fun addWidget(info: AppWidgetProviderInfo, settings: Settings) {
-        val widgets = kite.widgets
+    private fun spanOf(info: AppWidgetProviderInfo, settings: Settings): Pair<Int, Int> {
         val metrics = resources.displayMetrics
         val cellW = metrics.widthPixels / settings.homeColumns.toFloat()
         val cellH = metrics.heightPixels * 0.72f / settings.homeRows
-        pendingSpan = widgets.span(info, cellW, cellH, settings.homeColumns, settings.homeRows)
+        return kite.widgets.span(info, cellW, cellH, settings.homeColumns, settings.homeRows)
+    }
+
+    /** Widgets (and stacks) on the home screen with the footprint this one would take, first pages first. */
+    private fun stackTargets(info: AppWidgetProviderInfo, settings: Settings): List<Pair<Long, String>> {
+        val (w, h) = spanOf(info, settings)
+        val layout = runCatching { runBlocking { withTimeoutOrNull(1000) { kite.prefs.homeLayout() } } }.getOrNull() ?: return emptyList()
+        return layout.items.filter { it.type.isWidgetLike && it.w == w && it.h == h }
+            .sortedWith(compareBy({ it.page }, { it.y }, { it.x }))
+            .take(2)
+            .map { it.id to homeWidgetLabel(this, it) }
+    }
+
+    private fun addWidget(info: AppWidgetProviderInfo, settings: Settings, stackInto: Long? = null) {
+        val widgets = kite.widgets
+        pendingSpan = spanOf(info, settings)
+        pendingStack = stackInto
         pendingWidgetId = widgets.allocate()
         val bound = runCatching { widgets.manager.bindAppWidgetIdIfAllowed(pendingWidgetId, info.profile, info.provider, null) }.getOrDefault(false)
         if (bound) {
@@ -142,7 +175,9 @@ class AddItemActivity : ComponentActivity() {
         val accepted = runCatching { req.accept(Bundle().apply { putInt(AppWidgetManager.EXTRA_APPWIDGET_ID, id) }) }.getOrDefault(false)
         if (!accepted) return cancelWidget()
         lifecycleScope.launch {
-            val placed = HomeEditor.add(kite, ItemType.Widget, id.toString(), pendingSpan.first, pendingSpan.second)
+            val into = pendingStack
+            val placed = if (into != null) HomeEditor.addToStack(kite, into, StackChild(ItemType.Widget, id))
+            else HomeEditor.add(kite, ItemType.Widget, id.toString(), pendingSpan.first, pendingSpan.second)
             if (!placed) {
                 kite.widgets.delete(id)
                 SystemActions.toast(this@AddItemActivity, "No room on the home screen")
@@ -165,6 +200,7 @@ private fun AddDialog(
     loadImage: () -> ImageBitmap?,
     onAdd: () -> Unit,
     onCancel: () -> Unit,
+    alternatives: List<Pair<String, () -> Unit>> = emptyList(),
 ) {
     val image by produceState<ImageBitmap?>(null) { value = withContext(Dispatchers.IO) { runCatching(loadImage).getOrNull() } }
     AlertDialog(
@@ -177,6 +213,13 @@ private fun AddDialog(
                 }
                 Text(label, style = MaterialTheme.typography.titleMedium)
                 Text("Fluid AI will place it in the first free spot. Long-press it later to move it.", style = MaterialTheme.typography.bodySmall)
+                // A gentle alternative, not another question: tap to stack it instead.
+                alternatives.forEach { (text, run) ->
+                    FilledTonalButton(onClick = run) {
+                        Icon(Icons.Outlined.Layers, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Text(text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 8.dp))
+                    }
+                }
             }
         },
         confirmButton = { TextButton(onClick = onAdd) { Text("Add") } },

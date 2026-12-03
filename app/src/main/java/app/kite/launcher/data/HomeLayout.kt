@@ -1,6 +1,31 @@
 package app.kite.launcher.data
 
-enum class ItemType { App, Widget, Clock, Glance, Folder, Shortcut, Today }
+enum class ItemType { App, Widget, Clock, Glance, Folder, Shortcut, Today, Health, Pet, Stack }
+
+/** Widgets: app widgets, Fluid AI's own ones, and stacks of them — the things that can share a footprint. */
+val ItemType.isWidgetLike: Boolean
+    get() = this == ItemType.Widget || this == ItemType.Stack || this in BUILTIN_WIDGETS
+
+val BUILTIN_WIDGETS = listOf(ItemType.Today, ItemType.Glance, ItemType.Clock, ItemType.Health, ItemType.Pet)
+
+/** One widget inside a stack: an app widget (by id) or one of Fluid AI's own. */
+data class StackChild(val type: ItemType, val widgetId: Int = -1) {
+    fun encode(): String = if (type == ItemType.Widget) "W$widgetId" else type.name
+
+    /** The item this child becomes when it leaves the stack. */
+    val ref: String get() = if (type == ItemType.Widget) widgetId.toString() else ""
+
+    companion object {
+        fun decode(s: String): StackChild? = when {
+            s.startsWith("W") -> s.drop(1).toIntOrNull()?.let { StackChild(ItemType.Widget, it) }
+            else -> ItemType.entries.firstOrNull { it.name == s && it in BUILTIN_WIDGETS }?.let { StackChild(it) }
+        }
+    }
+}
+
+/** Stack: ref = shown index, child1, child2, … */
+fun stackRef(index: Int, children: List<StackChild>): String =
+    (listOf(index.coerceIn(0, (children.size - 1).coerceAtLeast(0)).toString()) + children.map { it.encode() }).joinToString(REF_SEP.toString())
 
 /** Separates parts inside [HomeItem.ref] for folders and shortcuts (never appears in names, keys or ids). */
 const val REF_SEP = '\u001F'
@@ -40,6 +65,22 @@ data class HomeItem(
     val shortcutId: String get() = shortcutParts.getOrElse(1) { "" }
     val shortcutUserSerial: Long get() = shortcutParts.getOrNull(2)?.toLongOrNull() ?: 0L
     val shortcutLabel: String get() = shortcutParts.getOrElse(3) { "" }
+
+    // Stack: ref = shown index, children…
+    val stackChildren: List<StackChild> get() = if (type == ItemType.Stack) ref.split(REF_SEP).drop(1).mapNotNull(StackChild::decode) else emptyList()
+    val stackIndex: Int get() = (ref.substringBefore(REF_SEP).toIntOrNull() ?: 0).coerceIn(0, (stackChildren.size - 1).coerceAtLeast(0))
+
+    /** This item as stack children: a stack's own, or the widget itself (empty for apps, folders…). */
+    val asStackChildren: List<StackChild>
+        get() = when {
+            type == ItemType.Stack -> stackChildren
+            type == ItemType.Widget -> listOf(StackChild(ItemType.Widget, widgetId))
+            type in BUILTIN_WIDGETS -> listOf(StackChild(type))
+            else -> emptyList()
+        }
+
+    /** App widget ids this item holds (a widget's own, every one in a stack). */
+    val widgetIds: List<Int> get() = asStackChildren.filter { it.type == ItemType.Widget }.map { it.widgetId }
 
     fun overlaps(ox: Int, oy: Int, ow: Int, oh: Int) = x < ox + ow && ox < x + w && y < oy + oh && oy < y + h
 }
@@ -105,6 +146,27 @@ data class HomeLayout(
     fun update(id: Long, transform: (HomeItem) -> HomeItem) = copy(items = items.map { if (it.id == id) transform(it) else it })
 
     fun remove(id: Long) = copy(items = items.filterNot { it.id == id })
+
+    /** Every app widget id in use, including the ones inside stacks. */
+    fun widgetIds(): Set<Int> = items.flatMap { it.widgetIds }.toSet()
+
+    /** Turns [id] into a stack (if it isn't one) holding [children] in that order, showing [index]. One child left → just that widget. */
+    fun setStack(id: Long, children: List<StackChild>, index: Int): HomeLayout = update(id) { item ->
+        when (children.size) {
+            0 -> item
+            1 -> item.copy(type = children[0].type, ref = children[0].ref)
+            else -> item.copy(type = ItemType.Stack, ref = stackRef(index, children))
+        }
+    }
+
+    /** Stacks [sourceId] onto [targetId]: the source's widgets join the target's and show on top; the source goes. */
+    fun stackOnto(targetId: Long, sourceId: Long): HomeLayout {
+        val target = items.firstOrNull { it.id == targetId } ?: return this
+        val source = items.firstOrNull { it.id == sourceId } ?: return this
+        if (target.asStackChildren.isEmpty() || source.asStackChildren.isEmpty()) return this
+        val children = target.asStackChildren + source.asStackChildren
+        return remove(sourceId).setStack(targetId, children, target.asStackChildren.size + source.stackIndex)
+    }
 
     /** Drops empty pages in between, so pages stay 0, 1, 2… */
     fun compactPages(): HomeLayout {

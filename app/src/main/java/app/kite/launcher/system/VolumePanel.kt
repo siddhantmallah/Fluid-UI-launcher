@@ -118,7 +118,18 @@ object VolumePanel {
 
     internal fun keepAlive() {
         main.removeCallbacks(hide)
-        main.postDelayed(hide, 2600)
+        // The expanded panel has more to read and four sliders to reach, so it stays longer.
+        main.postDelayed(hide, if (view?.expanded == true) 6000 else 2600)
+    }
+
+    /** The three dots: grow the panel into every volume (media, call, ring, alarm) plus a sound settings link. */
+    internal fun expand(v: View, width: Int, height: Int) {
+        val wm = v.context.getSystemService(WindowManager::class.java) ?: return
+        val params = v.layoutParams as? WindowManager.LayoutParams ?: return
+        params.width = width
+        params.height = height
+        runCatching { wm.updateViewLayout(v, params) }
+        keepAlive()
     }
 
     fun dismiss(immediately: Boolean = false) {
@@ -151,8 +162,17 @@ object VolumePanel {
         private var animator: ValueAnimator? = null
         private var dragging = false
 
+        /** True once the three dots were tapped: one column per volume stream. */
+        var expanded = false
+            private set
+        private val streams = intArrayOf(AudioManager.STREAM_MUSIC, AudioManager.STREAM_VOICE_CALL, AudioManager.STREAM_RING, AudioManager.STREAM_ALARM)
+        private val streamNames = arrayOf("Media", "Call", "Ring", "Alarm")
+        private val columns = Array(streams.size) { RectF() }
+        private val settingsRow = RectF()
+        private var activeColumn = -1
+
         // Panel body size (without shadow padding), per style.
-        private val bodyW: Float = d * when (style) {
+        private val collapsedW: Float = d * when (style) {
             VolumeStyle.IOS -> 56f
             VolumeStyle.Pixel -> 52f
             VolumeStyle.OneUI -> 62f
@@ -163,7 +183,7 @@ object VolumePanel {
             VolumeStyle.Minimal -> 6f
             VolumeStyle.System -> 0f
         }
-        private val bodyH: Float = d * when (style) {
+        private val collapsedH: Float = d * when (style) {
             VolumeStyle.IOS -> 180f
             VolumeStyle.Pixel -> 268f
             VolumeStyle.OneUI -> 250f
@@ -174,8 +194,10 @@ object VolumePanel {
             VolumeStyle.Minimal -> 300f
             VolumeStyle.System -> 0f
         }
-        val panelWidth = (bodyW + shadowPad * 2).roundToInt()
-        val panelHeight = (bodyH + shadowPad * 2).roundToInt()
+        private val bodyW: Float get() = if (expanded) 236 * d else collapsedW
+        private val bodyH: Float get() = if (expanded) 318 * d else collapsedH
+        val panelWidth: Int get() = (bodyW + shadowPad * 2).roundToInt()
+        val panelHeight: Int get() = (bodyH + shadowPad * 2).roundToInt()
 
         /** The part of the panel that works as the slider track, in view coordinates. */
         private val track = RectF()
@@ -212,10 +234,24 @@ object VolumePanel {
                     return true
                 }
                 MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> {
+                    if (expanded) {
+                        touchExpanded(event)
+                        return true
+                    }
                     if (event.actionMasked == MotionEvent.ACTION_DOWN && style == VolumeStyle.Pixel && event.y < track.top - 4 * d) {
                         cycleRinger()
                         return true
                     }
+                    // The three dots under the slider. (Before, this touch was read as "slide to 0" and muted.)
+                    if (event.actionMasked == MotionEvent.ACTION_DOWN && style == VolumeStyle.Pixel && event.y > track.bottom + 4 * d) {
+                        expanded = true
+                        animator?.cancel()
+                        VolumePanel.expand(this, panelWidth, panelHeight)
+                        invalidate()
+                        return true
+                    }
+                    // A finger that went down on the ringer or the dots never drags the slider.
+                    if (event.actionMasked == MotionEvent.ACTION_MOVE && !dragging) return true
                     dragging = true
                     animator?.cancel()
                     val f = ((track.bottom - event.y) / track.height()).coerceIn(0f, 1f)
@@ -228,11 +264,112 @@ object VolumePanel {
                     VolumePanel.keepAlive()
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    if (expanded) {
+                        activeColumn = -1
+                        invalidate()
+                        return true
+                    }
                     dragging = false
                     animateTo(audio.getStreamVolume(AudioManager.STREAM_MUSIC) / audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1).toFloat())
                 }
             }
             return true
+        }
+
+        private fun touchExpanded(event: MotionEvent) {
+            if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+                if (settingsRow.contains(event.x, event.y)) {
+                    val intent = android.content.Intent(android.provider.Settings.ACTION_SOUND_SETTINGS)
+                        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                    runCatching { context.startActivity(intent) }
+                    VolumePanel.dismiss()
+                    return
+                }
+                activeColumn = columns.indexOfFirst { event.x >= it.left - 6 * d && event.x <= it.right + 6 * d && event.y >= it.top - 10 * d }
+            }
+            val i = activeColumn
+            if (i < 0) return
+            val col = columns[i]
+            val f = ((col.bottom - event.y) / col.height()).coerceIn(0f, 1f)
+            val stream = streams[i]
+            val max = audio.getStreamMaxVolume(stream)
+            val min = if (Build.VERSION.SDK_INT >= 28) runCatching { audio.getStreamMinVolume(stream) }.getOrDefault(0) else 0
+            val index = (f * max).roundToInt().coerceAtLeast(min)
+            if (index != audio.getStreamVolume(stream)) {
+                // Ring at 0 can need Do Not Disturb access; the slider then simply stops at 1.
+                runCatching { audio.setStreamVolume(stream, index, 0) }
+            }
+            if (stream == AudioManager.STREAM_MUSIC) level = streamLevel(stream)
+            invalidate()
+            VolumePanel.keepAlive()
+        }
+
+        private fun streamLevel(stream: Int): Float =
+            audio.getStreamVolume(stream) / audio.getStreamMaxVolume(stream).coerceAtLeast(1).toFloat()
+
+        // Expanded: every volume as a Pixel pill, sound settings underneath.
+        private fun drawExpanded(c: Canvas, b: RectF) {
+            val surface = if (dark) Color.rgb(31, 31, 35) else Color.rgb(242, 240, 247)
+            shadowed(surface, 12 * d)
+            c.drawRoundRect(b, 28 * d, 28 * d, paint)
+            val pad = 14 * d
+            val gap = 10 * d
+            val colW = (b.width() - pad * 2 - gap * (streams.size - 1)) / streams.size
+            val top = b.top + pad
+            val bottom = b.bottom - 74 * d
+            for (i in streams.indices) {
+                val left = b.left + pad + i * (colW + gap)
+                val col = columns[i]
+                col.set(left, top, left + colW, bottom)
+                flat(if (dark) Color.rgb(52, 52, 58) else Color.rgb(220, 218, 230))
+                c.drawRoundRect(col, colW / 2, colW / 2, paint)
+                val lvl = if (streams[i] == AudioManager.STREAM_MUSIC) level else streamLevel(streams[i])
+                val fillTop = col.bottom - (col.height() - colW) * lvl - colW
+                flat(if (i == activeColumn) accentDark else accent)
+                c.drawRoundRect(col.left, fillTop, col.right, col.bottom, colW / 2, colW / 2, paint)
+                val iconColor = if (i == activeColumn) Color.WHITE else Color.rgb(20, 20, 30)
+                val cy = col.bottom - colW / 2
+                when (streams[i]) {
+                    AudioManager.STREAM_MUSIC -> speaker(c, col.centerX(), cy, 16 * d, iconColor, lvl)
+                    AudioManager.STREAM_VOICE_CALL -> handset(c, col.centerX(), cy, 16 * d, iconColor)
+                    AudioManager.STREAM_RING -> bell(c, col.centerX(), cy, 16 * d, iconColor, if (lvl <= 0f) AudioManager.RINGER_MODE_SILENT else AudioManager.RINGER_MODE_NORMAL)
+                    else -> alarm(c, col.centerX(), cy, 16 * d, iconColor)
+                }
+                text.textSize = 11 * d
+                text.color = if (dark) Color.rgb(220, 220, 228) else Color.rgb(40, 40, 50)
+                c.drawText(streamNames[i], col.centerX(), bottom + 18 * d, text)
+            }
+            settingsRow.set(b.left + pad, b.bottom - 46 * d, b.right - pad, b.bottom - pad)
+            flat(if (dark) Color.rgb(52, 52, 58) else Color.rgb(226, 224, 236))
+            c.drawRoundRect(settingsRow, settingsRow.height() / 2, settingsRow.height() / 2, paint)
+            text.textSize = 13 * d
+            text.color = if (dark) Color.WHITE else Color.rgb(30, 30, 40)
+            c.drawText("Sound settings", settingsRow.centerX(), settingsRow.centerY() + 4.5f * d, text)
+        }
+
+        private fun handset(c: Canvas, cx: Float, cy: Float, size: Float, color: Int) {
+            val s = size / 20f
+            flat(color)
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = 3.2f * s
+            paint.strokeCap = Paint.Cap.ROUND
+            c.drawArc(RectF(cx - 7 * s, cy - 7 * s, cx + 7 * s, cy + 7 * s), 110f, 140f, false, paint)
+            paint.style = Paint.Style.FILL
+            c.drawCircle(cx - 3.5f * s, cy - 6.4f * s, 2.2f * s, paint)
+            c.drawCircle(cx - 3.5f * s, cy + 6.4f * s, 2.2f * s, paint)
+        }
+
+        private fun alarm(c: Canvas, cx: Float, cy: Float, size: Float, color: Int) {
+            val s = size / 20f
+            flat(color)
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = 1.8f * s
+            paint.strokeCap = Paint.Cap.ROUND
+            c.drawCircle(cx, cy + s, 6.5f * s, paint)
+            c.drawLine(cx, cy + s, cx, cy - 3 * s, paint)
+            c.drawLine(cx, cy + s, cx + 3 * s, cy + 2.5f * s, paint)
+            c.drawLine(cx - 8 * s, cy - 5 * s, cx - 5 * s, cy - 8 * s, paint)
+            c.drawLine(cx + 8 * s, cy - 5 * s, cx + 5 * s, cy - 8 * s, paint)
         }
 
         private fun cycleRinger() {
@@ -249,6 +386,10 @@ object VolumePanel {
 
         override fun onDraw(canvas: Canvas) {
             val body = RectF(shadowPad, shadowPad, shadowPad + bodyW, shadowPad + bodyH)
+            if (expanded) {
+                drawExpanded(canvas, body)
+                return
+            }
             when (style) {
                 VolumeStyle.IOS -> drawIos(canvas, body)
                 VolumeStyle.Pixel -> drawPixel(canvas, body)
@@ -419,7 +560,7 @@ object VolumePanel {
             fillLevel(c, b, b.width() / 2, accent)
         }
 
-        private fun speaker(c: Canvas, cx: Float, cy: Float, size: Float, color: Int) {
+        private fun speaker(c: Canvas, cx: Float, cy: Float, size: Float, color: Int, lvl: Float = level) {
             val s = size / 20f
             flat(color)
             val body = Path().apply {
@@ -435,12 +576,12 @@ object VolumePanel {
             paint.style = Paint.Style.STROKE
             paint.strokeWidth = 1.8f * s
             paint.strokeCap = Paint.Cap.ROUND
-            if (level <= 0.001f) {
+            if (lvl <= 0.001f) {
                 c.drawLine(cx + 4 * s, cy - 4 * s, cx + 10 * s, cy + 4 * s, paint)
                 c.drawLine(cx + 10 * s, cy - 4 * s, cx + 4 * s, cy + 4 * s, paint)
             } else {
                 c.drawArc(RectF(cx - 2 * s, cy - 5 * s, cx + 8 * s, cy + 5 * s), -50f, 100f, false, paint)
-                if (level > 0.5f) c.drawArc(RectF(cx - 4 * s, cy - 9 * s, cx + 12 * s, cy + 9 * s), -50f, 100f, false, paint)
+                if (lvl > 0.5f) c.drawArc(RectF(cx - 4 * s, cy - 9 * s, cx + 12 * s, cy + 9 * s), -50f, 100f, false, paint)
             }
         }
 

@@ -9,6 +9,7 @@ import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.RadialGradient
 import android.graphics.Shader
 import android.graphics.Typeface
 import android.graphics.drawable.AdaptiveIconDrawable
@@ -150,92 +151,220 @@ object IconLooks {
         return Bitmap.createScaledBitmap(small, sizePx, sizePx, false)
     }
 
+    /**
+     * ASCII art on a little terminal screen: a deep tile tinted from the app's own colour (dark in both themes),
+     * the logo in dense, bright, saturated characters with a phosphor bloom, and the icon's coloured background as a
+     * calmer texture around it, so each app keeps its colour and shape at a glance.
+     */
     private fun ascii(drawable: Drawable, shape: IconShape, dark: Boolean, sizePx: Int): Bitmap {
-        val g = 14
-        val sample = tile(drawable, false, 98)
-        val strength = glyphStrength(sample) ?: FloatArray(98 * 98) { 1f }
-        val colors = IntArray(98 * 98)
-        sample.getPixels(colors, 0, 98, 0, 0, 98, 98)
+        val g = 16
+        val step = 7
+        val n = g * step
+        val sample = tile(drawable, false, n)
+        val measured = glyphStrength(sample)
+        val strength = measured ?: FloatArray(n * n) { 1f }
+        val colors = IntArray(n * n)
+        sample.getPixels(colors, 0, n, 0, 0, n, n)
+
+        // Per cell: how much of it is logo, and the logo's and the background's own colours there.
+        val cellV = FloatArray(g * g)
+        val cellA = FloatArray(g * g)
+        val cellLogo = IntArray(g * g)
+        val cellField = IntArray(g * g)
+        val total = FloatArray(8) // logo r, g, b, w, then background r, g, b, w
+        for (cy in 0 until g) for (cx in 0 until g) {
+            var s = 0f
+            var a = 0f
+            var lr = 0f; var lg = 0f; var lb = 0f; var lw = 0f
+            var fr = 0f; var fg = 0f; var fb = 0f; var fw = 0f
+            for (y in cy * step until (cy + 1) * step) for (x in cx * step until (cx + 1) * step) {
+                val i = y * n + x
+                val p = colors[i]
+                val pa = Color.alpha(p) / 255f
+                val v = strength[i]
+                // Squared, so each side's own colour wins over the anti-aliased edge between them.
+                val kl = (v * v + 0.002f) * pa
+                val kf = ((1 - v) * (1 - v) + 0.002f) * pa
+                s += v
+                a += pa
+                lr += Color.red(p) * kl; lg += Color.green(p) * kl; lb += Color.blue(p) * kl; lw += kl
+                fr += Color.red(p) * kf; fg += Color.green(p) * kf; fb += Color.blue(p) * kf; fw += kf
+            }
+            val i = cy * g + cx
+            cellV[i] = s / (step * step)
+            cellA[i] = a / (step * step)
+            cellLogo[i] = rgbOf(lr, lg, lb, lw)
+            cellField[i] = rgbOf(fr, fg, fb, fw)
+            total[0] += lr; total[1] += lg; total[2] += lb; total[3] += lw
+            total[4] += fr; total[5] += fg; total[6] += fb; total[7] += fw
+        }
+        // Stretch contrast per icon so thin logos still come out as dense characters.
+        val top = cellV.max().coerceAtLeast(0.05f)
+        for (i in cellV.indices) cellV[i] = (cellV[i] / top).coerceIn(0f, 1f)
+
+        val logoHsv = hsvOf(rgbOf(total[0], total[1], total[2], total[3]))
+        val fieldHsv = hsvOf(rgbOf(total[4], total[5], total[6], total[7]))
+        // A dark, colourless logo on a coloured background (black on yellow, say) can't glow on a dark screen:
+        // light up the background instead, and the logo reads as the dark shape cut out of it.
+        val fieldLit = measured != null && logoHsv[2] < 0.32f && logoHsv[1] < 0.3f && fieldHsv[1] >= 0.25f && fieldHsv[2] > 0.35f
+        val fieldColoured = fieldHsv[1] >= 0.2f && fieldHsv[2] > 0.2f
+        // The app's colour, bright: tints the screen, the rim and any white characters.
+        val tint = dominantHue(colors)?.let { brightHue(it, 0.8f, 1f) }
 
         val out = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(out)
-        val path = maskPath(shape, sizePx.toFloat())
-        val cell = sizePx / g.toFloat()
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-            textAlign = Paint.Align.CENTER
-            textSize = cell * 1.18f
-        }
-        val ramp = " .:-=+*#%@"
-        val step = 98 / g
-        // Average glyph strength and glyph-weighted colour per cell.
-        val cellS = FloatArray(g * g)
-        val cellC = IntArray(g * g)
-        val cellA = FloatArray(g * g)
-        for (cy in 0 until g) for (cx in 0 until g) {
-            var s = 0f
-            var r = 0f
-            var gr = 0f
-            var b = 0f
-            var w = 0f
-            var a = 0f
-            for (y in cy * step until (cy + 1) * step) for (x in cx * step until (cx + 1) * step) {
-                val i = y * 98 + x
-                val k = strength[i] + 0.04f
-                s += strength[i]
-                a += Color.alpha(colors[i]) / 255f
-                r += Color.red(colors[i]) * k; gr += Color.green(colors[i]) * k; b += Color.blue(colors[i]) * k
-                w += k
-            }
-            val n = (step * step).toFloat()
-            cellS[cy * g + cx] = s / n
-            cellA[cy * g + cx] = a / n
-            cellC[cy * g + cx] = Color.rgb((r / w).toInt().coerceIn(0, 255), (gr / w).toInt().coerceIn(0, 255), (b / w).toInt().coerceIn(0, 255))
-        }
-        // Stretch contrast per icon so thin glyphs still come out as dense characters.
-        val top = cellS.max().coerceAtLeast(0.05f)
-        // The tile takes a deep (or pale) version of the icon's background colour, so each app keeps its identity.
-        var br = 0f
-        var bgc = 0f
-        var bb = 0f
-        var bn = 0
-        for (i in cellS.indices) if (cellA[i] >= 0.4f && cellS[i] / top <= 0.18f) {
-            br += Color.red(cellC[i]); bgc += Color.green(cellC[i]); bb += Color.blue(cellC[i]); bn++
-        }
-        val base = if (dark) 0xFF0D1117.toInt() else 0xFFF3EFE6.toInt()
-        val bgAvg = if (bn == 0) base else Color.rgb((br / bn).toInt(), (bgc / bn).toInt(), (bb / bn).toInt())
-        // White or near-black backgrounds would only turn the tile grey: keep the plain tile for those.
-        val chroma = maxOf(Color.red(bgAvg), Color.green(bgAvg), Color.blue(bgAvg)) - minOf(Color.red(bgAvg), Color.green(bgAvg), Color.blue(bgAvg))
-        val plain = bn == 0 || (dark && luminance(bgAvg) > 0.72f && chroma < 70) || (!dark && luminance(bgAvg) < 0.12f)
-        val tileColor = if (plain) base else mix(bgAvg, base, if (dark) 0.72f else 0.7f)
-        canvas.drawPath(path, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = tileColor })
+        val size = sizePx.toFloat()
+        val path = maskPath(shape, size)
+
+        // The screen: near-black, tinted from the app's colour, a little lighter at the top.
+        val tileTop = if (tint == null) 0xFF181A20.toInt() else mix(0xFF0B0E14.toInt(), tint, if (dark) 0.2f else 0.26f)
+        val tileBottom = if (tint == null) 0xFF08090C.toInt() else mix(0xFF040609.toInt(), tint, if (dark) 0.08f else 0.12f)
+        canvas.drawPath(path, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(0f, 0f, 0f, size, tileTop, tileBottom, Shader.TileMode.CLAMP)
+        })
         canvas.save()
         canvas.clipPath(path)
+        canvas.drawRect(0f, 0f, size, size, Paint().apply {
+            shader = RadialGradient(size / 2, size * 0.46f, size * 0.74f, intArrayOf(0, 0, 0x73000000), floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP)
+        })
+
+        val cell = size / g
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            textAlign = Paint.Align.CENTER
+            textSize = cell * 1.24f
+            textScaleX = 1.18f
+            style = Paint.Style.FILL_AND_STROKE
+            strokeWidth = cell * 0.045f
+        }
+        // Phosphor bloom behind the bright characters.
+        val glow = Paint(paint).apply { maskFilter = BlurMaskFilter(cell * 0.6f, BlurMaskFilter.Blur.NORMAL) }
+        val baseline = cell / 2 - (paint.descent() + paint.ascent()) / 2
+        val ramp = ASCII_RAMP
+        val dot = ((tint?.let { mix(Color.WHITE, it, 0.35f) } ?: Color.WHITE) and 0x00FFFFFF) or (0x3A shl 24)
         for (cy in 0 until g) for (cx in 0 until g) {
             val i = cy * g + cx
             if (cellA[i] < 0.4f) continue
-            val v = (cellS[i] / top).coerceIn(0f, 1f)
-            val glyph = v > 0.18f
-            // Background cells get a faint dot so the icon's shape still shows; glyph cells get dense characters.
-            val index = if (glyph) (3 + (v * (ramp.length - 4)).roundToInt()).coerceIn(3, ramp.length - 1) else 2
-            var c = cellC[i]
-            if (glyph) {
-                c = if (dark) mix(c, Color.WHITE, if (luminance(c) < 0.45f) 0.45f else 0.08f) else mix(c, Color.BLACK, if (luminance(c) > 0.55f) 0.5f else 0.08f)
-            } else {
-                // The icon's own background colour, kept vivid so the app is recognisable at a glance.
-                c = if (dark) mix(c, Color.WHITE, if (luminance(c) < 0.2f) 0.3f else 0f) else mix(c, Color.BLACK, if (luminance(c) > 0.8f) 0.35f else 0f)
-                c = (c and 0x00FFFFFF) or (0xC8 shl 24)
-            }
-            paint.color = c
+            val lit = if (fieldLit) 1f - cellV[i] else cellV[i]
             val x = cx * cell + cell / 2
-            val y = cy * cell + cell / 2 - (paint.descent() + paint.ascent()) / 2
-            canvas.drawText(ramp[index].toString(), x, y, paint)
+            val y = cy * cell + baseline
+            val index: Int
+            if (lit >= 0.3f) {
+                // The logo: dense, bright, saturated characters.
+                val level = ((lit - 0.3f) / 0.7f).coerceIn(0f, 1f)
+                index = 8 + (level * (ramp.length - 9)).roundToInt()
+                val c = phosphor(if (fieldLit) cellField[i] else cellLogo[i], tint)
+                glow.color = (c and 0x00FFFFFF) or ((0x34 + 0x5C * level).toInt() shl 24)
+                canvas.drawText(ramp, index, index + 1, x, y, glow)
+                paint.color = c
+            } else if (fieldLit) {
+                // The dark logo cut out of a lit background: just a faint dot.
+                index = 1
+                paint.color = (fieldTone(cellField[i]) and 0x00FFFFFF) or (0x48 shl 24)
+            } else if (fieldColoured) {
+                // The icon's coloured background as a calmer texture, so the app keeps its colour at a glance.
+                index = 3 + (cx * 3 + cy * 5) % 4
+                paint.color = (fieldTone(cellField[i]) and 0x00FFFFFF) or (0xD2 shl 24)
+            } else {
+                // White or black backgrounds become a faint dot grid on the screen.
+                index = 1
+                paint.color = dot
+            }
+            canvas.drawText(ramp, index, index + 1, x, y, paint)
         }
+        // Faint scanlines and a glassy sheen on top, like a little terminal screen.
+        val pitch = maxOf(3f, size / 48f)
+        val line = Paint().apply { color = 0x1A000000 }
+        var sy = pitch * 0.5f
+        while (sy < size) {
+            canvas.drawRect(0f, sy, size, sy + pitch / 3f, line)
+            sy += pitch
+        }
+        canvas.drawRect(0f, 0f, size, size * 0.5f, Paint().apply {
+            shader = LinearGradient(0f, 0f, 0f, size * 0.5f, 0x1CFFFFFF, 0x00FFFFFF, Shader.TileMode.CLAMP)
+        })
         canvas.restore()
+        // A lit rim, so the dark tile still stands apart on dark wallpapers.
+        val rim = tint?.let { mix(it, Color.WHITE, 0.45f) } ?: Color.WHITE
+        canvas.drawPath(path, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = size * 0.018f
+            shader = LinearGradient(
+                0f, 0f, 0f, size,
+                (rim and 0x00FFFFFF) or ((if (dark) 0x70 else 0x60) shl 24),
+                ((tint ?: Color.WHITE) and 0x00FFFFFF) or (0x26 shl 24),
+                Shader.TileMode.CLAMP,
+            )
+        })
         return out
     }
 
     // ---- helpers ------------------------------------------------------------------------------------
+
+    /** Character ramp from empty to densest, monospace. */
+    private const val ASCII_RAMP = " .,:;-=+*ox%#&8@"
+
+    /**
+     * A logo character's colour on the dark screen: the app's own hue at full brightness and pushed saturation.
+     * White, grey or black logos light up near-white, warmed with the app's [tint].
+     */
+    private fun phosphor(c: Int, tint: Int?): Int {
+        val hsv = hsvOf(c)
+        if (hsv[1] < 0.16f) return if (tint == null) Color.rgb(238, 242, 248) else mix(Color.rgb(248, 250, 253), tint, 0.18f)
+        hsv[1] = (hsv[1] * 1.2f + 0.12f).coerceIn(0.6f, 1f)
+        hsv[2] = 1f
+        return Color.HSVToColor(hsv)
+    }
+
+    /** A coloured background as texture: the same hue, rich but darker than the logo so the logo stays on top. */
+    private fun fieldTone(c: Int): Int {
+        val hsv = hsvOf(c)
+        if (hsv[1] < 0.12f) return Color.rgb(150, 156, 166)
+        hsv[1] = (hsv[1] * 1.15f + 0.1f).coerceIn(0.55f, 1f)
+        hsv[2] = 0.64f
+        return Color.HSVToColor(hsv)
+    }
+
+    /**
+     * The icon's dominant colour: the busiest hue among its saturated pixels (so a gradient or a multi-colour logo
+     * still gives one clear colour, not a muddy average). Null for black-and-white icons.
+     */
+    private fun dominantHue(px: IntArray): Int? {
+        val bins = 12
+        val weight = FloatArray(bins)
+        val r = FloatArray(bins)
+        val gr = FloatArray(bins)
+        val b = FloatArray(bins)
+        val hsv = FloatArray(3)
+        var any = 0f
+        for (p in px) {
+            if (Color.alpha(p) < 128) continue
+            Color.colorToHSV(p, hsv)
+            any += 1f
+            if (hsv[1] < 0.25f || hsv[2] < 0.2f) continue
+            val bin = ((hsv[0] / 360f) * bins).toInt().coerceIn(0, bins - 1)
+            val w = hsv[1] * hsv[2]
+            weight[bin] += w
+            r[bin] += Color.red(p) * w; gr[bin] += Color.green(p) * w; b[bin] += Color.blue(p) * w
+        }
+        var best = 0
+        for (i in 1 until bins) if (weight[i] > weight[best]) best = i
+        if (any == 0f || weight[best] < any * 0.03f) return null
+        return rgbOf(r[best], gr[best], b[best], weight[best])
+    }
+
+    /** [c]'s hue at saturation [s] and value [v]. */
+    private fun brightHue(c: Int, s: Float, v: Float): Int {
+        val hsv = hsvOf(c)
+        hsv[1] = s
+        hsv[2] = v
+        return Color.HSVToColor(hsv)
+    }
+
+    private fun hsvOf(c: Int): FloatArray = FloatArray(3).also { Color.colorToHSV(c, it) }
+
+    private fun rgbOf(r: Float, g: Float, b: Float, w: Float): Int =
+        if (w <= 0f) Color.BLACK else Color.rgb((r / w).toInt().coerceIn(0, 255), (g / w).toInt().coerceIn(0, 255), (b / w).toInt().coerceIn(0, 255))
 
     /**
      * The icon as a full square: adaptive layers with their bleed (background swapped for a dark tile in [dark]),

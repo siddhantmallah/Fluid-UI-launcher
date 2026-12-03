@@ -78,6 +78,8 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.kite.launcher.data.Settings
+import app.kite.launcher.data.homeDest
+import app.kite.launcher.data.workDest
 import app.kite.launcher.glance.Agenda
 import app.kite.launcher.glance.AgendaEvent
 import app.kite.launcher.glance.Travel
@@ -148,8 +150,6 @@ fun GlanceWidget(settings: Settings, color: Color, shadow: Shadow?, modifier: Mo
     fun Modifier.tap(action: () -> Unit) = clickable(noRipple, null, onClick = action)
 
     val live = rememberLiveTime()
-    val headlineStyle = TextStyle(fontSize = 27.sp, lineHeight = 32.sp, fontWeight = FontWeight.Medium, letterSpacing = (-0.3).sp, color = color, shadow = shadow)
-    val detailStyle = TextStyle(fontSize = 14.sp, lineHeight = 18.sp, fontWeight = FontWeight.Medium, color = color, shadow = shadow)
 
     val headline = when {
         soon != null -> Headline.Event
@@ -237,7 +237,14 @@ fun GlanceWidget(settings: Settings, color: Color, shadow: Shadow?, modifier: Mo
     val fluid = LocalFluid.current
     // Bold type straight on the wallpaper (no boxes) — the chips below carry the glass.
     val pill = Modifier
-    Column(modifier.fillMaxSize().padding(horizontal = if (fluid) 8.dp else 16.dp), verticalArrangement = Arrangement.Center) {
+    BoxWithConstraints(modifier.fillMaxSize().padding(horizontal = if (fluid) 8.dp else 16.dp)) {
+    // As it shrinks: smaller headline, then extras drop off whole (never half a word), then the second line goes.
+    val narrow = maxWidth < 230.dp
+    val headSize = if (narrow || maxHeight < 64.dp) 22f else 27f
+    val headlineStyle = TextStyle(fontSize = headSize.sp, lineHeight = (headSize + 5f).sp, fontWeight = FontWeight.Medium, letterSpacing = (-0.3).sp, color = color, shadow = shadow)
+    val detailStyle = TextStyle(fontSize = 14.sp, lineHeight = 18.sp, fontWeight = FontWeight.Medium, color = color, shadow = shadow)
+    val secondLine = maxHeight >= (headSize + 5f).dp + (if (fluid) 38.dp else 26.dp)
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (fluid) 8.dp else 0.dp)) {
           Row(verticalAlignment = Alignment.CenterVertically, modifier = pill) {
             when (headline) {
@@ -270,41 +277,51 @@ fun GlanceWidget(settings: Settings, color: Color, shadow: Shadow?, modifier: Mo
                         "${trip.minutes} min to ${commute!!.first}",
                         style = headlineStyle,
                         maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(start = 8.dp).tap { Travel.openDirections(context, trip.dest) },
                     )
                 }
-                Headline.Date -> {
-                    Text(dateFormat.format(Date(now)), style = headlineStyle, maxLines = 1, modifier = Modifier.tap { SystemActions.openCalendar(context) })
-                    weather?.let { w -> WeatherInline(w, live, headlineStyle, color, Modifier.padding(start = 14.dp).tap { openWeather(context, settings) }) }
+                Headline.Date -> FitRow(spacing = 14.dp) {
+                    Text(dateFormat.format(Date(now)), style = headlineStyle, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.tap { SystemActions.openCalendar(context) })
+                    weather?.let { w -> WeatherInline(w, live, headlineStyle, color, Modifier.tap { openWeather(context, settings) }) }
                 }
             }
           }
         }
-        Row(
+        if (secondLine) Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier.padding(top = if (fluid) 8.dp else 2.dp),
         ) {
-            if (headline == Headline.Music && music != null) {
-                Text(music.artist ?: appLabel(context, music.packageName), style = detailStyle, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+            val musicRow = headline == Headline.Music && music != null
+            if (musicRow) {
+                Text(music!!.artist ?: appLabel(context, music.packageName), style = detailStyle, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                 MediaButton(if (music.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (music.playing) "Pause" else "Play", color) { kite.media.playPause() }
                 MediaButton(Icons.Rounded.SkipNext, "Next track", color) { kite.media.next() }
             }
-            chips.forEachIndexed { index, chip ->
-                key(chip.text) {
-                    FluidEnter(index + 2) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = (if (fluid) Modifier.liquidGlass(CircleShape, fill = 0.14f, rim = 0.45f).padding(horizontal = 10.dp, vertical = 5.dp) else Modifier)
-                                .then(if (chip.onClick != null) Modifier.tap(chip.onClick) else Modifier),
-                        ) {
-                            Icon(chip.icon, contentDescription = null, tint = color, modifier = Modifier.size(16.dp))
-                            Text(chip.text, style = detailStyle, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 4.dp))
+            // Chips that don't fit whole are left out, most important first.
+            FitRow(
+                spacing = 12.dp,
+                squeezeFirst = !musicRow,
+                modifier = if (musicRow) Modifier.weight(1f, fill = false) else Modifier,
+            ) {
+                chips.forEachIndexed { index, chip ->
+                    key(chip.text) {
+                        FluidEnter(index + 2) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = (if (fluid) Modifier.liquidGlass(CircleShape, fill = 0.14f, rim = 0.45f).padding(horizontal = 10.dp, vertical = 5.dp) else Modifier)
+                                    .then(if (chip.onClick != null) Modifier.tap(chip.onClick) else Modifier),
+                            ) {
+                                Icon(chip.icon, contentDescription = null, tint = color, modifier = Modifier.size(16.dp))
+                                Text(chip.text, style = detailStyle, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 4.dp))
+                            }
                         }
                     }
                 }
             }
         }
+    }
     }
 }
 
@@ -338,8 +355,8 @@ private fun commuteFor(s: Settings, now: Long): Pair<String, String>? {
     if (day == Calendar.SATURDAY || day == Calendar.SUNDAY) return null
     val hour = cal.get(Calendar.HOUR_OF_DAY)
     return when {
-        hour in 6..10 && s.workAddress.isNotBlank() -> "work" to s.workAddress
-        hour in 16..20 && s.homeAddress.isNotBlank() -> "home" to s.homeAddress
+        hour in 6..10 && s.workAddress.isNotBlank() -> "work" to s.workDest
+        hour in 16..20 && s.homeAddress.isNotBlank() -> "home" to s.homeDest
         else -> null
     }
 }
@@ -388,47 +405,6 @@ internal fun rememberWeatherState(enabled: Boolean): State<Weather?> {
         onPauseOrDispose { job?.cancel() }
     }
     return state
-}
-
-/** Big, resizable clock. Stacks hours over minutes when it's taller than it is wide. */
-@Composable
-fun ClockWidget(color: Color, shadow: Shadow?, modifier: Modifier = Modifier) {
-    val context = LocalContext.current
-    val now by rememberMinuteTicker()
-    val locale = LocalConfiguration.current.locales[0]
-    val is24h = DateFormat.is24HourFormat(context)
-    val hourFormat = remember(locale, is24h) { SimpleDateFormat(if (is24h) "HH" else "h", locale) }
-    val minuteFormat = remember(locale) { SimpleDateFormat("mm", locale) }
-    val noRipple = remember { MutableInteractionSource() }
-
-    BoxWithConstraints(
-        modifier
-            .fillMaxSize()
-            .clickable(noRipple, null) { SystemActions.openClock(context) }
-            .padding(horizontal = 12.dp),
-        contentAlignment = Alignment.CenterStart,
-    ) {
-        val hours = hourFormat.format(Date(now))
-        val minutes = minuteFormat.format(Date(now))
-        val stacked = maxWidth < maxHeight * 1.15f
-        val text = if (stacked) "$hours\n$minutes" else "$hours:$minutes"
-        val lines = if (stacked) 2 else 1
-        val chars = if (stacked) 2 else text.length
-        val byHeight = maxHeight.value / lines * 0.82f
-        val byWidth = maxWidth.value / (chars * 0.58f)
-        val size = min(byHeight, byWidth).coerceAtLeast(12f)
-        Text(
-            text,
-            style = TextStyle(
-                fontSize = size.sp,
-                lineHeight = (size * 0.98f).sp,
-                fontWeight = FontWeight.Light,
-                letterSpacing = (-size * 0.03f).sp,
-                color = color,
-                shadow = shadow,
-            ),
-        )
-    }
 }
 
 // ---- system state as Compose state ------------------------------------------------------------

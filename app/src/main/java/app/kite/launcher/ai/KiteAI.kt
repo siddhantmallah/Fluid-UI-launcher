@@ -144,6 +144,19 @@ object KiteAI {
         )?.lineSequence()?.firstOrNull()?.take(140)
     }
 
+    /** Up to three short lines summing up everything unread (for the Today card), generated on the phone. */
+    suspend fun digest(lines: List<String>): List<String>? {
+        if (lines.isEmpty()) return null
+        val raw = generate(
+            "Summarize these unread phone notifications in at most 3 short lines (max 9 words each), most important first. " +
+                "Group by app or person, keep names, no emojis, no bullets, nothing not in the notifications.\n" +
+                lines.take(30).joinToString("\n") { "- " + it.take(140) } + "\nSummary:",
+            maxTokens = 70,
+            temperature = 0.2f,
+        ) ?: return null
+        return raw.lineSequence().map { it.trim().trimStart('-', '•', '*', ' ').trim() }.filter { it.length > 2 }.take(3).toList().takeIf { it.isNotEmpty() }
+    }
+
     /** A short, direct answer to a question typed into search. */
     suspend fun answer(question: String): String? = generate(
         "Answer briefly and accurately in at most 3 sentences. If you are not sure, say so.\nQuestion: $question\nAnswer:",
@@ -158,14 +171,20 @@ object KiteAI {
     suspend fun understand(request: String, appNames: List<String>): Intent? {
         val raw = generate(
             "Convert the phone request into one line of JSON with keys action, value, time. action is one of: " +
-                "open_app, alarm, timer, call, navigate, web, settings, none. value is the app name, contact, place, " +
-                "search text or setting. time is HH:MM (24h) for alarms or minutes for timers, else empty.\n" +
+                "open_app, alarm, timer, call, navigate, web, settings, silence, recall, none. value is the app name, contact, place, " +
+                "search text or setting. time is HH:MM (24h) for alarms or minutes for timers, else empty. " +
+                "silence = Do Not Disturb: time is the HH:MM end, minutes, or meeting. recall = reopen an app used earlier: " +
+                "value is reading, watching, listening or using; time is last_night, this_morning, yesterday or earlier.\n" +
                 "Installed apps include: ${appNames.take(40).joinToString(", ")}.\n" +
                 "Request: wake me at 7 am\nJSON: {\"action\":\"alarm\",\"value\":\"\",\"time\":\"07:00\"}\n" +
                 "Request: remind me in 15 minutes\nJSON: {\"action\":\"timer\",\"value\":\"\",\"time\":\"15\"}\n" +
                 "Request: take me to the nearest petrol pump\nJSON: {\"action\":\"navigate\",\"value\":\"petrol pump\",\"time\":\"\"}\n" +
                 "Request: i want to take a photo\nJSON: {\"action\":\"open_app\",\"value\":\"Camera\",\"time\":\"\"}\n" +
                 "Request: turn on bluetooth\nJSON: {\"action\":\"settings\",\"value\":\"bluetooth\",\"time\":\"\"}\n" +
+                "Request: keep my phone quiet till the standup is over\nJSON: {\"action\":\"silence\",\"value\":\"\",\"time\":\"meeting\"}\n" +
+                "Request: no notifications for the next 45 minutes\nJSON: {\"action\":\"silence\",\"value\":\"\",\"time\":\"45\"}\n" +
+                "Request: bring back the article from last night\nJSON: {\"action\":\"recall\",\"value\":\"reading\",\"time\":\"last_night\"}\n" +
+                "Request: that show i had on yesterday\nJSON: {\"action\":\"recall\",\"value\":\"watching\",\"time\":\"yesterday\"}\n" +
                 "Request: $request\nJSON:",
             maxTokens = 60,
             temperature = 0f,

@@ -8,6 +8,13 @@ import androidx.compose.ui.graphics.asComposePath
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
+import androidx.compose.material.icons.outlined.DoNotDisturbOn
+import androidx.compose.material.icons.outlined.Terminal
+import androidx.compose.material.icons.outlined.Summarize
+import androidx.compose.material.icons.outlined.BatteryChargingFull
+import androidx.compose.material.icons.outlined.Contrast
+import androidx.compose.material.icons.outlined.Wifi
+import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material.icons.outlined.Category
 import androidx.compose.material.icons.outlined.SelfImprovement
 import androidx.compose.material.icons.outlined.DarkMode
@@ -53,11 +60,14 @@ import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.PhotoSizeSelectSmall
 import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Swipe
 import androidx.compose.material.icons.outlined.ViewModule
 import androidx.compose.material.icons.outlined.DirectionsCar
 import androidx.compose.material.icons.outlined.AutoAwesomeMosaic
 import androidx.compose.material.icons.outlined.WaterDrop
+import androidx.compose.material.icons.outlined.EmojiPeople
+import androidx.compose.material.icons.outlined.Face
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Brush
 import androidx.compose.material.icons.outlined.BlurOn
@@ -138,6 +148,16 @@ import app.kite.launcher.search.ContactsSearch
 import app.kite.launcher.system.KiteAccessibilityService
 import app.kite.launcher.system.SystemActions
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import androidx.compose.material.icons.outlined.Backup
+import androidx.compose.material.icons.outlined.FolderCopy
+import androidx.compose.material.icons.outlined.SettingsBackupRestore
+import app.kite.launcher.backup.Backup
+import app.kite.launcher.backup.BackupException
+import app.kite.launcher.backup.BackupFile
+import app.kite.launcher.backup.WidgetRestore
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -189,6 +209,8 @@ fun SettingsScreen(settings: Settings, onBack: () -> Unit) {
         put(Keys.travelTimes, granted)
     }
     var editing by remember { mutableStateOf<Triple<String, String, Preferences.Key<String>>?>(null) }
+    // Home (true) or work (false) address being picked on the map.
+    var pickingPlace by remember { mutableStateOf<Boolean?>(null) }
     val calendarPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         calendarOn = granted
         put(Keys.calendarEvents, granted)
@@ -210,6 +232,21 @@ fun SettingsScreen(settings: Settings, onBack: () -> Unit) {
                 applyingWallpaper = false
                 SystemActions.toast(context, if (ok) "Moving wallpaper on — swipe between pages to see it glide" else "Couldn't read that picture")
             }
+        }
+    }
+    var showWallpapers by remember { mutableStateOf(false) }
+    if (showWallpapers) {
+        androidx.compose.ui.window.Dialog(
+            onDismissRequest = { showWallpapers = false },
+            properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+        ) {
+            app.kite.launcher.ui.wallpaper.WallpaperPicker(
+                onDismiss = { showWallpapers = false },
+                onPickPhoto = {
+                    showWallpapers = false
+                    wallpaperPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                },
+            )
         }
     }
 
@@ -351,6 +388,11 @@ fun SettingsScreen(settings: Settings, onBack: () -> Unit) {
             item {
                 ClickRow("What's new", "Changes in each version", Icons.Outlined.NewReleases) { showChangelog = true }
             }
+            item {
+                ClickRow("Run setup again", "Home app, look, clock, widgets and apps", Icons.Outlined.Restore) {
+                    scope.launch { prefs.put(app.kite.launcher.ui.setup.SetupKeys.setupDone, false); onBack() }
+                }
+            }
 
             item { SectionHeader("Fluid AI") }
             item {
@@ -427,18 +469,27 @@ fun SettingsScreen(settings: Settings, onBack: () -> Unit) {
                     }
                 }
             }
+            if (settings.liquidGlass && app.kite.launcher.ui.fluid.lensSupported && ownWallpaper == null) {
+                item {
+                    ClickRow(
+                        "Let the glass bend your wallpaper",
+                        "Android keeps your wallpaper hidden from other apps, so the glass can only frost it. Set your wallpaper once from Fluid AI (pick the same photo) and the glass refracts it like on iPhone.",
+                        Icons.Outlined.Wallpaper,
+                    ) { showWallpapers = true }
+                }
+            }
             item {
                 ClickRow(
                     when {
                         applyingWallpaper -> "Applying wallpaper…"
                         ownWallpaper != null -> "Moving wallpaper: on"
-                        else -> "Moving wallpaper"
+                        else -> "Wallpapers"
                     },
                     if (ownWallpaper != null) "Glides with your pages, zooms and blurs with the drawer · tap to change"
-                    else "Pick a photo — Fluid AI draws it so it glides across pages and zooms with the drawer (works on Samsung too)",
+                    else "Original art, free photos or your own picture — it glides across pages (works on Samsung too)",
                     Icons.Outlined.Wallpaper,
                 ) {
-                    wallpaperPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                    showWallpapers = true
                 }
             }
             if (ownWallpaper != null) {
@@ -502,6 +553,11 @@ fun SettingsScreen(settings: Settings, onBack: () -> Unit) {
                 }
             }
             item {
+                ChoiceRow("Clock style", Icons.Outlined.Schedule, app.kite.launcher.data.ClockStyle.entries, settings.clockStyle, { it.label }) {
+                    put(Keys.clockStyle, it.name)
+                }
+            }
+            item {
                 ChoiceRow("App drawer columns", Icons.Outlined.GridView, listOf(4, 5, 6), settings.drawerColumns, { it.toString() }) {
                     put(Keys.drawerColumns, it)
                 }
@@ -558,6 +614,25 @@ fun SettingsScreen(settings: Settings, onBack: () -> Unit) {
                 }
             }
             item {
+                val buddyOn = app.kite.launcher.ui.mascot.anime.rememberDrawerBuddy()
+                SwitchRow(
+                    "Buddy in the app drawer",
+                    "Your buddy hangs from the camera while the drawer is open · tap, hold or grab and swing them",
+                    Icons.Outlined.Face,
+                    buddyOn,
+                ) { app.kite.launcher.ui.mascot.anime.BuddySettings.setDrawerBuddy(context, it) }
+            }
+            item {
+                val buddy = app.kite.launcher.ui.mascot.anime.rememberBuddy()
+                ChoiceRow(
+                    "Your buddy",
+                    Icons.Outlined.EmojiPeople,
+                    app.kite.launcher.ui.mascot.anime.Buddy.entries,
+                    buddy,
+                    label = { it.label },
+                ) { app.kite.launcher.ui.mascot.anime.BuddySettings.setBuddy(context, it) }
+            }
+            item {
                 SwitchRow("Categories in app drawer", "Sort apps into Social, Games, Money and more instead of A–Z", Icons.Outlined.Category, settings.drawerCategories) {
                     put(Keys.drawerCategories, it)
                 }
@@ -568,6 +643,67 @@ fun SettingsScreen(settings: Settings, onBack: () -> Unit) {
                 }
             }
             item { WorkHoursSection(settings) }
+            item {
+                SwitchRow(
+                    "Context homes",
+                    "Separate layouts for morning, work, evening and weekend, switched by time, work hours or home Wi-Fi. Each learns from how you arrange it.",
+                    Icons.Outlined.Layers,
+                    settings.contextHomes,
+                ) { put(Keys.contextHomes, it) }
+            }
+            if (settings.contextHomes) {
+                item {
+                    val userData by prefs.userData.collectAsStateWithLifecycle(UserData())
+                    val wifiSet = settings.homeNetwork.isNotBlank()
+                    ClickRow(
+                        if (wifiSet) "Home Wi-Fi is set" else "Use this Wi-Fi as home",
+                        (userData.contextName?.let { "Showing your $it home now · " } ?: "") +
+                            if (wifiSet) "Tap to replace it with the Wi-Fi you're on" else "On home Wi-Fi you never get the Work home",
+                        Icons.Outlined.Wifi,
+                    ) {
+                        val print = app.kite.launcher.system.ContextHomes.wifiFingerprint(context)
+                        if (print == null) app.kite.launcher.system.SystemActions.toast(context, "Connect to your home Wi-Fi first")
+                        else {
+                            put(Keys.homeNetwork, print)
+                            app.kite.launcher.system.SystemActions.toast(context, "This Wi-Fi is now home")
+                        }
+                    }
+                }
+                item {
+                    ClickRow("Relearn context homes", "Forget the saved layouts; each context starts again from your current home", Icons.Outlined.Restore) {
+                        scope.launch { prefs.resetContexts() }
+                        app.kite.launcher.system.SystemActions.toast(context, "Context homes will learn again from now")
+                    }
+                }
+            }
+            item {
+                SwitchRow("Contrast-aware icons", "Icon names switch tone and get a soft backing wherever the wallpaper behind them is busy", Icons.Outlined.Contrast, settings.contrastIcons) {
+                    put(Keys.contrastIcons, it)
+                }
+            }
+            item {
+                SwitchRow("Charging animation", "A red-to-green glow with time to full when you plug in", Icons.Outlined.BatteryChargingFull, settings.chargingGlow) {
+                    put(Keys.chargingGlow, it)
+                }
+            }
+            item {
+                SwitchRow("Notification digest in Today", "Three lines about everything unread. Locked, hidden and Private Space apps are left out.", Icons.Outlined.Summarize, settings.todayDigest) {
+                    put(Keys.todayDigest, it)
+                }
+            }
+            item {
+                SwitchRow("Linux mode", "Turn the home screen into a desktop with a terminal and a live system monitor. Type exit to leave.", Icons.Outlined.Terminal, settings.linuxMode) {
+                    put(Keys.linuxMode, it)
+                }
+            }
+            item {
+                val nm = context.getSystemService(android.app.NotificationManager::class.java)
+                if (nm != null && !nm.isNotificationPolicyAccessGranted) {
+                    ClickRow("Allow silence commands", "Lets \"silence my phone until my meeting ends\" turn on Do Not Disturb", Icons.Outlined.DoNotDisturbOn) {
+                        app.kite.launcher.system.SystemActions.start(context, android.content.Intent(android.provider.Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
+                    }
+                }
+            }
             item {
                 SwitchRow("Allow home screen rotation", "Rotate Fluid AI with your phone (big screens always rotate)", Icons.Outlined.ScreenRotation, settings.allowRotation) {
                     put(Keys.allowRotation, it)
@@ -632,14 +768,26 @@ fun SettingsScreen(settings: Settings, onBack: () -> Unit) {
             }
             if (settings.travelTimes) {
                 item {
-                    ClickRow("Home address", settings.homeAddress.ifBlank { "Not set — shown on weekday evenings" }, Icons.Outlined.Home) {
-                        editing = Triple("Home address", settings.homeAddress, Keys.homeAddress)
-                    }
+                    ClickRow(
+                        "Home address",
+                        when {
+                            settings.homeAddress.isBlank() -> "Not set — shown on weekday evenings"
+                            settings.homePlace.isBlank() -> "Not verified — tap to pick the exact place · ${settings.homeAddress}"
+                            else -> "✓ ${settings.homeAddress}"
+                        },
+                        Icons.Outlined.Home,
+                    ) { pickingPlace = true }
                 }
                 item {
-                    ClickRow("Work address", settings.workAddress.ifBlank { "Not set — shown on weekday mornings" }, Icons.Outlined.Work) {
-                        editing = Triple("Work address", settings.workAddress, Keys.workAddress)
-                    }
+                    ClickRow(
+                        "Work address",
+                        when {
+                            settings.workAddress.isBlank() -> "Not set — shown on weekday mornings"
+                            settings.workPlace.isBlank() -> "Not verified — tap to pick the exact place · ${settings.workAddress}"
+                            else -> "✓ ${settings.workAddress}"
+                        },
+                        Icons.Outlined.Work,
+                    ) { pickingPlace = false }
                 }
                 item {
                     ClickRow(
@@ -722,6 +870,8 @@ fun SettingsScreen(settings: Settings, onBack: () -> Unit) {
                 ClickRow("Wallpaper & style", null, Icons.Outlined.Wallpaper) { SystemActions.openWallpaperPicker(context) }
             }
 
+            item { BackupSection() }
+
             item { SectionHeader("About") }
             item {
                 ClickRow("Fluid AI Launcher ${BuildConfig.VERSION_NAME}", "Swipe up: apps · Swipe down: search · Long-press & drag: arrange", Icons.Outlined.Info) {}
@@ -781,6 +931,23 @@ fun SettingsScreen(settings: Settings, onBack: () -> Unit) {
             },
             onSave = { put(key, it.trim()) },
             onDismiss = { editing = null },
+        )
+    }
+
+    pickingPlace?.let { home ->
+        AddressPicker(
+            title = if (home) "Home address" else "Work address",
+            currentLabel = if (home) settings.homeAddress else settings.workAddress,
+            currentPlace = if (home) settings.homePlace else settings.workPlace,
+            onSave = { label, lat, lng ->
+                put(if (home) Keys.homeAddress else Keys.workAddress, label)
+                put(if (home) Keys.homePlace else Keys.workPlace, String.format(java.util.Locale.US, "%.6f,%.6f", lat, lng))
+            },
+            onClear = {
+                put(if (home) Keys.homeAddress else Keys.workAddress, "")
+                put(if (home) Keys.homePlace else Keys.workPlace, "")
+            },
+            onDismiss = { pickingPlace = null },
         )
     }
 
@@ -1124,4 +1291,205 @@ private fun TextSettingDialog(title: String, initial: String, hint: String, onSa
             }
         },
     )
+}
+
+private tailrec fun android.content.Context.findActivity(): android.app.Activity? = when (this) {
+    is android.app.Activity -> this
+    is android.content.ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
+
+/** Backup & restore: a file you keep, a daily copy in a folder of your choice, and widgets waiting to come back. */
+@Composable
+private fun BackupSection() {
+    val context = LocalContext.current
+    val activity = remember(context) { context.findActivity() }
+    val scope = rememberCoroutineScope()
+    var busy by remember { mutableStateOf<String?>(null) }
+    var problem by remember { mutableStateOf<String?>(null) }
+    var candidate by remember { mutableStateOf<BackupFile?>(null) }
+    var folder by remember { mutableStateOf<Backup.Folder?>(null) }
+    LaunchedEffect(Unit) {
+        folder = withContext(Dispatchers.IO) {
+            WidgetRestore.load(context)
+            Backup.folder(context)
+        }
+    }
+    val waiting by WidgetRestore.pending.collectAsStateWithLifecycle()
+
+    // Android's own "Allow Fluid AI to create widgets?" prompt, one widget at a time.
+    val bindWait = remember { arrayOfNulls<CompletableDeferred<Boolean>>(1) }
+    val bindPrompt = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+        bindWait[0]?.complete(r.resultCode == android.app.Activity.RESULT_OK)
+        bindWait[0] = null
+    }
+    val ask: suspend (android.content.Intent) -> Boolean = { intent ->
+        val wait = CompletableDeferred<Boolean>()
+        bindWait[0] = wait
+        try {
+            bindPrompt.launch(intent)
+            wait.await()
+        } catch (e: android.content.ActivityNotFoundException) {
+            bindWait[0] = null
+            false
+        }
+    }
+
+    val createFile = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(Backup.MIME)) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            busy = "Backing up…"
+            val ok = Backup.backupTo(context, uri)
+            busy = null
+            SystemActions.toast(context, if (ok) "Backup saved" else "Couldn't save the backup")
+        }
+    }
+    val openFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            busy = "Reading backup…"
+            try {
+                candidate = Backup.open(context, uri)
+            } catch (e: BackupException) {
+                problem = e.message
+            } catch (e: Exception) {
+                problem = "Couldn't read that file."
+            }
+            busy = null
+        }
+    }
+    val pickFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
+        if (tree == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            busy = "Saving a copy…"
+            val ok = withContext(Dispatchers.IO) {
+                runCatching {
+                    Backup.setFolder(context, tree)
+                    Backup.copyToFolder(context)
+                }.getOrDefault(false)
+            }
+            folder = withContext(Dispatchers.IO) { Backup.folder(context) }
+            busy = null
+            SystemActions.toast(context, if (ok) "A copy is now kept in ${folder?.name ?: "that folder"}" else "Couldn't save to that folder")
+        }
+    }
+
+    Column {
+        SectionHeader("Backup & restore")
+        ClickRow("Back up now", "Save your home screen, settings, icons and wallpaper to a file", Icons.Outlined.Backup) {
+            if (busy == null) createFile.launch(Backup.suggestedName())
+        }
+        ClickRow("Restore from file", "Bring back a saved setup", Icons.Outlined.SettingsBackupRestore) {
+            if (busy == null) openFile.launch(arrayOf("*/*"))
+        }
+        val f = folder
+        SwitchRow(
+            "Keep a copy in a folder",
+            when {
+                f == null -> "Refresh a backup in a folder you pick, once a day"
+                f.last > 0 -> "In ${f.name} · updated ${android.text.format.DateUtils.getRelativeTimeSpanString(f.last)}"
+                else -> "In ${f.name}"
+            },
+            Icons.Outlined.FolderCopy,
+            f != null,
+        ) { on ->
+            if (busy != null) return@SwitchRow
+            if (on) {
+                runCatching { pickFolder.launch(null) }
+            } else {
+                folder = null
+                scope.launch(Dispatchers.IO) { Backup.setFolder(context, null) }
+            }
+        }
+        if (waiting.isNotEmpty()) {
+            val n = waiting.size
+            ClickRow("Restore widgets", if (n == 1) "1 widget is waiting to come back" else "$n widgets are waiting to come back", Icons.Outlined.Widgets) {
+                if (busy != null) return@ClickRow
+                scope.launch {
+                    busy = "Restoring widgets…"
+                    val back = runCatching { WidgetRestore.restorePending(context, ask) }.getOrDefault(0)
+                    busy = null
+                    SystemActions.toast(
+                        context,
+                        when (back) {
+                            0 -> "Install the widgets' apps first, then try again"
+                            1 -> "1 widget is back"
+                            else -> "$back widgets are back"
+                        },
+                    )
+                }
+            }
+        }
+        if (LocalSettingsQuery.current.isBlank()) {
+            Text(
+                "Android also saves your setup to your Google account, so reinstalling Fluid AI brings it back. API keys are never included.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 30.dp, end = 24.dp, top = 8.dp, bottom = 4.dp),
+            )
+        }
+    }
+
+    busy?.let { message ->
+        AlertDialog(
+            onDismissRequest = {},
+            confirmButton = {},
+            text = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    androidx.compose.material3.CircularProgressIndicator(Modifier.size(24.dp))
+                    Text(message, modifier = Modifier.padding(start = 16.dp))
+                }
+            },
+        )
+    }
+    problem?.let { message ->
+        AlertDialog(
+            onDismissRequest = { problem = null },
+            title = { Text("Can't restore") },
+            text = { Text(message) },
+            confirmButton = { TextButton(onClick = { problem = null }) { Text("OK") } },
+        )
+    }
+    candidate?.let { backup ->
+        val s = backup.summary
+        val saved = java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT).format(java.util.Date(s.created))
+        val details = buildString {
+            append("Saved $saved on ${s.device}")
+            if (s.appVersion.isNotBlank()) append(" (Fluid AI ${s.appVersion})")
+            append(".\n\n• ${s.settings} settings")
+            append("\n• ${s.pages} home ${if (s.pages == 1) "page" else "pages"}, ${s.homeItems} items")
+            if (s.widgets > 0) append(", ${s.widgets} ${if (s.widgets == 1) "widget" else "widgets"}")
+            if (s.customIcons > 0) append("\n• ${s.customIcons} custom ${if (s.customIcons == 1) "icon" else "icons"}")
+            if (s.wallpaper) append("\n• Wallpaper")
+            if (s.hiddenApps > 0) append("\n• ${s.hiddenApps} hidden ${if (s.hiddenApps == 1) "app" else "apps"}")
+            append("\n\nThis replaces your current home screen and settings. Fluid AI restarts to finish.")
+            if (backup.widgets.isNotEmpty()) append(" Widgets from other apps may ask to be allowed back.")
+            if (s.otherVersion && s.appVersion.isNotBlank()) append("\n\nMade with a different version; your settings are carried over.")
+        }
+        AlertDialog(
+            onDismissRequest = { candidate = null },
+            icon = { Icon(Icons.Outlined.SettingsBackupRestore, contentDescription = null) },
+            title = { Text("Restore this backup?") },
+            text = { Text(details) },
+            confirmButton = {
+                TextButton(onClick = {
+                    candidate = null
+                    val act = activity ?: return@TextButton
+                    scope.launch {
+                        busy = "Restoring…"
+                        try {
+                            val bound = WidgetRestore.bindForRestore(context, backup.widgets, ask)
+                            Backup.restore(act, backup, bound.ids, bound.configure)
+                        } catch (e: kotlinx.coroutines.CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            busy = null
+                            problem = (e as? BackupException)?.message ?: "Couldn't restore. Nothing was changed."
+                        }
+                    }
+                }) { Text("Restore") }
+            },
+            dismissButton = { TextButton(onClick = { candidate = null }) { Text("Cancel") } },
+        )
+    }
 }

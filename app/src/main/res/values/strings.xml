@@ -5,4 +5,7 @@
     <string name="a11y_label">Fluid AI gestures</string>
     <string name="listener_label">Fluid AI notification dots &amp; Now Playing</string>
     <string name="a11y_description">Lets Fluid AI lock the screen when you double-tap the home screen, open the notification shade when you swipe down, and, if you pick a volume panel style, show that panel when you press the volume keys. It only looks at the volume keys, never at anything you type, and never reads what is on your screen.</string>
+    <string name="a11y_intro">Double-tap to lock, swipe down for notifications, and volume panels in the style you like.</string>
+    <string name="a11y_summary">Double-tap to lock and custom volume panels</string>
+    <string name="a11y_html"><![CDATA[<p><b>What it does</b><br>• Double-tap an empty spot on the home screen to turn the screen off.<br>• Swipe down on the home screen to open notifications.<br>• Press a volume key to see the volume panel style you picked in Fluid AI Settings.</p><p><b>What it never does</b><br>It never reads what is on your screen, never sees what you type, and sends nothing anywhere. It only listens for the volume keys.</p><p><b>Paying with UPI or banking apps?</b><br>Some payment apps show a warning while any helper like this is on. That is a general precaution, not something wrong with your phone. Turn this switch off while you pay if you prefer; the rest of Fluid AI keeps working.</p>]]></string>
 </resources>

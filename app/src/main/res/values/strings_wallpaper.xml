@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="video_wallpaper_label">Fluid AI video wallpaper</string>
+    <string name="video_wallpaper_description">Plays the video you picked in Fluid AI, muted and looping. Switches between your light-mode and dark-mode videos with the phone\'s theme.</string>
+</resources>

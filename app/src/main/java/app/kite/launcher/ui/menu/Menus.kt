@@ -91,6 +91,7 @@ import app.kite.launcher.data.ProfileKind
 import app.kite.launcher.kite
 import app.kite.launcher.system.SystemActions
 import androidx.compose.material.icons.outlined.SelfImprovement
+import androidx.compose.material.icons.outlined.Terminal
 import app.kite.launcher.ui.components.AppIcon
 import app.kite.launcher.ui.components.ShortcutIcon
 import app.kite.launcher.ui.settings.SettingsActivity
@@ -162,6 +163,7 @@ internal fun menuActions(
         val src = target.source
         if (onIcon != null && (src !is MenuSource.Dock || !src.suggested)) add(MenuAction(Icons.Outlined.Brush, "Icon") { onIcon(app) })
         add(MenuAction(if (app.locked) Icons.Outlined.LockOpen else Icons.Outlined.Lock, if (app.locked) "Unlock" else "Lock") { vm.toggleLock(app) })
+        add(MenuAction(Icons.Outlined.SelfImprovement, if (app.mindful) "No pause" else "Pause first") { vm.toggleMindful(app) })
         add(MenuAction(Icons.Outlined.Info, "App info") { repo.openAppInfo(app.entry) })
         if (app.entry.canUninstall) add(MenuAction(Icons.Outlined.Delete, "Uninstall") { repo.uninstall(app.entry) })
     }
@@ -310,6 +312,8 @@ private fun ActionButton(icon: ImageVector, label: String, onClick: () -> Unit) 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeMenuSheet(
+    onLinux: () -> Unit = {},
+    onWallpapers: (() -> Unit)? = null,
     quiet: Boolean = false,
     onQuiet: () -> Unit = {},
     onWidgets: () -> Unit,
@@ -325,8 +329,9 @@ fun HomeMenuSheet(
             add(Triple(Icons.Outlined.SelfImprovement, if (quiet) "Leave quiet mode" else "Quiet mode") { onQuiet() })
             if (!quiet) add(Triple(Icons.Outlined.Widgets, "Widgets") { onWidgets() })
             if (!quiet) add(Triple(Icons.Outlined.AutoAwesome, "Tidy up with AI") { onTidy() })
+            if (!quiet) add(Triple(Icons.Outlined.Terminal, "Linux mode") { onLinux() })
             if (canUndoTidy) add(Triple(Icons.Outlined.Restore, "Undo last change") { onUndoTidy() })
-            add(Triple(Icons.Outlined.Wallpaper, "Wallpaper & style") { SystemActions.openWallpaperPicker(context); Unit })
+            add(Triple(Icons.Outlined.Wallpaper, if (onWallpapers != null) "Wallpapers" else "Wallpaper & style") { if (onWallpapers != null) onWallpapers() else SystemActions.openWallpaperPicker(context); Unit })
             add(Triple(Icons.Outlined.Settings, "Home settings") { SystemActions.start(context, Intent(context, SettingsActivity::class.java)); Unit })
         }
         LiquidHomeMenu(origin, items, onDismiss)
@@ -341,6 +346,10 @@ fun HomeMenuSheet(
             onDismiss()
             onTidy()
         }
+        HomeMenuRow(Icons.Outlined.Terminal, "Linux mode") {
+            onDismiss()
+            onLinux()
+        }
         if (canUndoTidy) {
             HomeMenuRow(Icons.Outlined.Restore, "Undo last change") {
                 onDismiss()
@@ -351,9 +360,9 @@ fun HomeMenuSheet(
             onDismiss()
             onWidgets()
         }
-        HomeMenuRow(Icons.Outlined.Wallpaper, "Wallpaper & style") {
-            SystemActions.openWallpaperPicker(context)
+        HomeMenuRow(Icons.Outlined.Wallpaper, if (onWallpapers != null) "Wallpapers" else "Wallpaper & style") {
             onDismiss()
+            if (onWallpapers != null) onWallpapers() else SystemActions.openWallpaperPicker(context)
         }
         HomeMenuRow(Icons.Outlined.Settings, "Home settings") {
             SystemActions.start(context, Intent(context, SettingsActivity::class.java))

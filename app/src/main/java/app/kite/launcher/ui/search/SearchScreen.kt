@@ -135,13 +135,20 @@ fun SearchScreen(
     var asking by remember(query) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     // Understands plain requests ("wake me at 6:30", "navigate home", "open the camera").
-    val aiAction by produceState<QuickAction?>(null, query, aiReady, results.actions.isEmpty()) {
+    // Commands understood by rules on every phone: "silence until my meeting ends", "open what I was reading last night".
+    val commandActions by produceState(emptyList<QuickAction>(), query, apps) {
+        val q = query.trim()
+        value = if (q.length < 5) emptyList() else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            app.kite.launcher.ai.Commands.actions(context, q, apps) { app -> onLaunch(app, null) }
+        }
+    }
+    val aiAction by produceState<QuickAction?>(null, query, aiReady, results.actions.isEmpty(), commandActions.isEmpty()) {
         value = null
         val q = query.trim()
-        if (!aiReady || results.actions.isNotEmpty() || q.split(' ').size < 3 || looksLikeQuestion) return@produceState
+        if (!aiReady || results.actions.isNotEmpty() || commandActions.isNotEmpty() || q.split(' ').size < 3 || looksLikeQuestion) return@produceState
         delay(650) // wait until typing pauses
         val intent = KiteAI.understand(q, apps.map { it.label }) ?: return@produceState
-        value = aiQuickAction(intent, apps, settings, onLaunch)
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { aiQuickAction(context, intent, apps, settings, onLaunch) }
     }
 
     LaunchedEffect(Unit) {
@@ -163,6 +170,7 @@ fun SearchScreen(
         val q = query.trim()
         when {
             q.isEmpty() -> Unit
+            commandActions.isNotEmpty() -> commandActions.first().run(context)
             results.apps.isNotEmpty() -> onLaunch(results.apps.first(), null)
             results.actions.isNotEmpty() -> results.actions.first().run(context)
             results.calculation != null -> SystemActions.copy(context, results.calculation.result)
@@ -252,6 +260,13 @@ fun SearchScreen(
                             onClick = { SystemActions.copy(context, calc.result) },
                         )
                     }
+                }
+
+                items(commandActions) { action ->
+                    ResultRow(action.icon, action.title, action.subtitle, emphasize = true, onClick = {
+                        action.run(context)
+                        onClose()
+                    })
                 }
 
                 items(results.actions) { action ->
@@ -464,9 +479,32 @@ private fun isQuestion(text: String): Boolean {
 }
 
 /** Turns what Fluid AI understood into a one-tap action. */
-private fun aiQuickAction(intent: KiteAI.Intent, apps: List<AppItem>, settings: Settings, onLaunch: (AppItem, Rect?) -> Unit): QuickAction? {
+private fun aiQuickAction(context: android.content.Context, intent: KiteAI.Intent, apps: List<AppItem>, settings: Settings, onLaunch: (AppItem, Rect?) -> Unit): QuickAction? {
     val value = intent.value.trim()
     return when (intent.action) {
+        "silence" -> {
+            val t = intent.time?.trim().orEmpty()
+            val now = java.util.Calendar.getInstance()
+            val until = when {
+                t.contains("meeting", ignoreCase = true) -> app.kite.launcher.ai.Commands.Until.Meeting
+                t.contains(':') -> app.kite.launcher.ai.Commands.parseSilence("silence until $t", now) ?: return null
+                t.toIntOrNull() != null -> app.kite.launcher.ai.Commands.Until.At(now.timeInMillis + t.toInt().coerceIn(1, 1440) * 60_000L)
+                else -> app.kite.launcher.ai.Commands.Until.At(now.timeInMillis + 60 * 60_000L)
+            }
+            app.kite.launcher.ai.Commands.silenceAction(context, until)
+        }
+        "recall" -> {
+            val kind = app.kite.launcher.ai.Commands.Kind.entries.firstOrNull { value.startsWith(it.noun.take(4), ignoreCase = true) }
+                ?: app.kite.launcher.ai.Commands.Kind.Using
+            val whenPart = when (intent.time?.lowercase()) {
+                "last_night" -> app.kite.launcher.ai.Commands.When.LastNight
+                "this_morning" -> app.kite.launcher.ai.Commands.When.ThisMorning
+                "yesterday" -> app.kite.launcher.ai.Commands.When.Yesterday
+                "earlier" -> app.kite.launcher.ai.Commands.When.Earlier
+                else -> app.kite.launcher.ai.Commands.When.Recently
+            }
+            app.kite.launcher.ai.Commands.recallAction(context, kind, whenPart, apps) { onLaunch(it, null) }
+        }
         "open_app" -> {
             val app = Matcher.rank(apps, value, label = { it.label }).firstOrNull() ?: return null
             QuickAction("Open ${app.label}", "Fluid AI", Icons.Outlined.AutoAwesome) { onLaunch(app, null) }

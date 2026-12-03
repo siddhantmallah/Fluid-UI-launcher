@@ -55,7 +55,25 @@ import androidx.compose.ui.unit.dp
 import androidx.core.graphics.drawable.toBitmap
 import app.kite.launcher.data.HomeItem
 import app.kite.launcher.data.HomeLayout
+import app.kite.launcher.data.HomeEditor
+import app.kite.launcher.data.ItemType
 import app.kite.launcher.data.Spot
+import app.kite.launcher.data.StackChild
+import app.kite.launcher.data.isWidgetLike
+import app.kite.launcher.kite
+import app.kite.launcher.system.SystemActions
+import app.kite.launcher.ui.widgets.WidgetBinder
+import app.kite.launcher.ui.widgets.builtinLabel
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Layers
+import kotlinx.coroutines.launch
 import app.kite.launcher.ui.fluid.liquidGlass
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -114,6 +132,31 @@ fun WidgetPlacement(
     }
     var dragOffset by remember(request) { mutableStateOf<Offset?>(null) }
     val fits = layout.fits(cell.first, cell.second, w, h, cols, rows, page = page)
+    // The pet is called Buddy now (older callers may still pass its old name).
+    val label = if (request.builtin == ItemType.Pet) builtinLabel(ItemType.Pet) else request.label
+
+    // Widgets the same size on this page: it can join one of them as a stack instead of taking new room.
+    val stackable = remember(items, page, w, h) { items.filter { it.page == page && it.type.isWidgetLike && it.w == w && it.h == h } }
+    // Held right on top of one, the frame offers to stack there.
+    val stackHere = if (fits) null else stackable.firstOrNull { it.x == cell.first && it.y == cell.second }
+    var hintDismissed by remember(request) { mutableStateOf(false) }
+    fun stackWith(target: HomeItem) {
+        val kite = context.kite
+        val builtin = request.builtin
+        val info = request.info
+        when {
+            builtin != null -> HomeEditor.scope.launch { HomeEditor.addToStack(kite, target.id, StackChild(builtin)) }
+            info != null -> {
+                val binder = WidgetBinder.current
+                if (binder == null) {
+                    SystemActions.toast(context, "Couldn't stack that widget here")
+                    return
+                }
+                binder.bind(info) { id -> HomeEditor.scope.launch { HomeEditor.addToStack(kite, target.id, StackChild(ItemType.Widget, id)) } }
+            }
+        }
+        onCancel()
+    }
 
     val preview by produceState<ImageBitmap?>(null, request.info) {
         val info = request.info ?: return@produceState
@@ -139,14 +182,15 @@ fun WidgetPlacement(
     Box(Modifier.fillMaxSize()) {
         if (cw > 0f && ch > 0f) {
             // Where it will land.
+            val ok = fits || stackHere != null
             Box(
                 Modifier
                     .offset { IntOffset(snapped.x.roundToInt(), snapped.y.roundToInt()) }
                     .size(frameW, frameH)
                     .padding(4.dp)
                     .clip(RoundedCornerShape(22.dp))
-                    .background((if (fits) Color.White else cs.error).copy(alpha = 0.16f))
-                    .border(2.dp, (if (fits) Color.White else cs.error).copy(alpha = 0.85f), RoundedCornerShape(22.dp)),
+                    .background((if (ok) Color.White else cs.error).copy(alpha = 0.16f))
+                    .border(2.dp, (if (ok) Color.White else cs.error).copy(alpha = 0.85f), RoundedCornerShape(22.dp)),
             )
             // The widget itself — drag it around.
             val at = dragOffset ?: snapped
@@ -185,39 +229,109 @@ fun WidgetPlacement(
             ) {
                 val image = preview
                 if (image != null) {
-                    Image(image, contentDescription = request.label, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize().padding(6.dp))
+                    Image(image, contentDescription = label, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize().padding(6.dp))
                 } else {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Icon(Icons.Outlined.Widgets, contentDescription = null, tint = Color.White)
-                        Text(request.label, color = Color.White, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(label, color = Color.White, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
         }
 
-        // What to do, plus the two choices.
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        // A soft ring around the widgets it could stack with, while that suggestion is up.
+        val showHint = stackable.isNotEmpty() && !hintDismissed
+        val ring by animateFloatAsState(if (showHint || stackHere != null) 1f else 0f, label = "stackRing")
+        if (ring > 0.01f && cw > 0f && ch > 0f) {
+            stackable.forEach { t ->
+                val strong = t == stackHere
+                Box(
+                    Modifier
+                        .offset { IntOffset((ws.left + cw * t.x).roundToInt(), (ws.top + ch * t.y).roundToInt()) }
+                        .size(frameW, frameH)
+                        .graphicsLayer { alpha = ring * if (strong || stackHere == null) 1f else 0.4f }
+                        .padding(4.dp)
+                        .border(if (strong) 2.5.dp else 1.5.dp, Color.White.copy(alpha = if (strong) 0.95f else 0.6f), RoundedCornerShape(22.dp)),
+                )
+            }
+        }
+
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .windowInsetsPadding(WindowInsets.navigationBars)
-                .padding(bottom = 16.dp, start = 16.dp, end = 16.dp)
-                .clip(CircleShape)
-                .background(cs.surfaceContainerHigh.copy(alpha = 0.94f))
-                .padding(start = 18.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                .padding(bottom = 16.dp, start = 16.dp, end = 16.dp),
         ) {
-            Column(Modifier.weight(1f, fill = false)) {
-                Text(request.label, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(
-                    if (fits) "Drag it anywhere" else "Doesn't fit here",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (fits) cs.onSurfaceVariant else cs.error,
-                    maxLines = 1,
-                )
+            // Light suggestion: stack with a same-size widget here instead (dismissible, never in the way).
+            AnimatedVisibility(showHint && stackHere == null, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.padding(bottom = 10.dp),
+                ) {
+                    stackable.take(2).forEach { t ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(cs.secondaryContainer.copy(alpha = 0.95f))
+                                .clickable { stackWith(t) }
+                                .padding(horizontal = 14.dp, vertical = 9.dp),
+                        ) {
+                            Icon(Icons.Outlined.Layers, contentDescription = null, tint = cs.onSecondaryContainer, modifier = Modifier.size(16.dp))
+                            Text(
+                                "Stack with ${remember(t) { homeWidgetLabel(context, t) }}",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = cs.onSecondaryContainer,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(start = 6.dp).widthIn(max = 180.dp),
+                            )
+                        }
+                    }
+                    Box(
+                        Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(cs.surfaceContainerHigh.copy(alpha = 0.9f))
+                            .clickable { hintDismissed = true },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(Icons.Outlined.Close, contentDescription = "No thanks", tint = cs.onSurfaceVariant, modifier = Modifier.size(16.dp))
+                    }
+                }
             }
-            TextButton(onClick = onCancel) { Text("Cancel") }
-            Button(onClick = { onPlace(Spot(page, cell.first, cell.second)) }, enabled = fits) { Text("Add here") }
+            // What to do, plus the two choices.
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(cs.surfaceContainerHigh.copy(alpha = 0.94f))
+                    .padding(start = 18.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+            ) {
+                Column(Modifier.weight(1f, fill = false)) {
+                    Text(label, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        when {
+                            fits -> "Drag it anywhere"
+                            stackHere != null -> "Stack with ${homeWidgetLabel(context, stackHere)}"
+                            else -> "Doesn't fit here"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (fits || stackHere != null) cs.onSurfaceVariant else cs.error,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                TextButton(onClick = onCancel) { Text("Cancel") }
+                if (stackHere != null) {
+                    Button(onClick = { stackWith(stackHere) }) { Text("Stack") }
+                } else {
+                    Button(onClick = { onPlace(Spot(page, cell.first, cell.second)) }, enabled = fits) { Text("Add here") }
+                }
+            }
         }
     }
 }

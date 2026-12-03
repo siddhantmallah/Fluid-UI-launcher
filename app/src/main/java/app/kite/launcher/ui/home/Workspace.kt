@@ -1,78 +1,121 @@
 package app.kite.launcher.ui.home
 
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.mutableStateListOf
 import android.view.ViewGroup
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Done
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Layers
+import androidx.compose.material.icons.outlined.RemoveCircleOutline
+import androidx.compose.material.icons.outlined.ViewAgenda
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.compose.foundation.pager.HorizontalPager
-import app.kite.launcher.ui.fluid.LocalUnfurl
-import app.kite.launcher.ui.fluid.rememberGlide
-import app.kite.launcher.ui.fluid.round
-import app.kite.launcher.ui.fluid.LocalFluid
-import kotlin.math.abs
-import kotlin.math.hypot
-import androidx.compose.foundation.pager.PagerState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.kite.launcher.AppItem
 import app.kite.launcher.PlacedItem
+import app.kite.launcher.data.HomeEditor
 import app.kite.launcher.data.HomeItem
 import app.kite.launcher.data.HomeLayout
 import app.kite.launcher.data.ItemType
 import app.kite.launcher.data.Settings
+import app.kite.launcher.data.StackChild
+import app.kite.launcher.data.isWidgetLike
 import app.kite.launcher.kite
 import app.kite.launcher.ui.components.AppTile
 import app.kite.launcher.ui.components.CoordsHolder
 import app.kite.launcher.ui.components.ItemGestureCallbacks
+import app.kite.launcher.ui.components.LocalCellTone
 import app.kite.launcher.ui.components.itemGestures
+import app.kite.launcher.ui.fluid.LocalFluid
+import app.kite.launcher.ui.fluid.LocalUnfurl
+import app.kite.launcher.ui.fluid.rememberGlide
+import app.kite.launcher.ui.fluid.round
+import app.kite.launcher.ui.widgets.AddToStackSheet
+import app.kite.launcher.ui.widgets.EditStackSheet
+import app.kite.launcher.ui.widgets.WidgetBinder
+import app.kite.launcher.ui.widgets.rememberWidgetBinder
 import app.kite.launcher.widgets.KiteWidgetHostView
 import app.kite.launcher.widgets.ResizeSpec
+import app.kite.launcher.widgets.Widgets
+import app.kite.launcher.widgets.builtinSpec
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.math.roundToInt
 
 /** Everything the home screen can ask the launcher to do. */
@@ -125,10 +168,19 @@ fun Workspace(
         geometry.cols = cols
         geometry.rows = rows
     }
+    // Contrast-aware icons: the wallpaper's brightness under each cell (null when the wallpaper can't be read).
+    val lumaMap by app.kite.launcher.data.WallpaperLuma.map.collectAsStateWithLifecycle()
+    val window = androidx.compose.ui.platform.LocalWindowInfo.current.containerSize
+    var origin by remember { mutableStateOf(Offset.Zero) }
+    val homePages = (items.maxOfOrNull { it.item.page } ?: 0) + 1
+    val lightText = textColor.luminance() > 0.5f
     BoxWithConstraints(
         modifier
             .fillMaxSize()
-            .onGloballyPositioned { geometry.workspace = it.boundsInRoot() },
+            .onGloballyPositioned {
+                geometry.workspace = it.boundsInRoot()
+                if (origin != it.boundsInRoot().topLeft) origin = it.boundsInRoot().topLeft
+            },
     ) {
         val cellW = maxWidth / cols
         val cellH = maxHeight / rows
@@ -154,6 +206,19 @@ fun Workspace(
             previous.value = items
         }
 
+        // Resizing: one live session for the item being resized (its frame's pixels and the cells it snaps to).
+        val resizing = resizingId?.let { id -> items.firstOrNull { it.item.id == id }?.item?.clampTo(cols, rows) }
+        val session = remember(resizingId, cellWpx, cellHpx) { resizing?.let { ResizeSession(it, cellWpx, cellHpx) } }
+
+        // Stacks: the "Add to stack" / "Edit stack" sheets, and binding an app widget picked there.
+        val binder = rememberWidgetBinder()
+        var stackSheet by remember { mutableStateOf<StackSheetRequest?>(null) }
+        // Editing ended some other way (Home pressed, tapped away): the sheet goes with it.
+        LaunchedEffect(resizingId) { if (resizingId == null) stackSheet = null }
+        stackSheet?.let { req ->
+            StackSheets(req, items.map { it.item }, cellWpx, cellHpx, cols, rows, binder, onClose = { stackSheet = it }, onFinish = actions::finishResize)
+        }
+
         // Swipe between pages (dragging flips pages from the screen edges instead).
         HorizontalPager(
             state = pager,
@@ -163,10 +228,18 @@ fun Workspace(
         ) { page ->
           Box(Modifier.fillMaxSize()) {
             val pageItems = items.filter { it.item.page == page }
+            // Live widgets (otter, system health) only animate and sample while their page is (partly) on screen.
+            val pageShown by remember(page) {
+                derivedStateOf { kotlin.math.abs(pager.currentPage + pager.currentPageOffsetFraction - page) < 0.999f }
+            }
             pageItems.forEach { placed ->
             val item = placed.item.clampTo(cols, rows)
             key(item.id) {
                 val coords = remember { CoordsHolder() }
+                // Being resized: the frame follows the finger in pixels and the widget re-lays out live.
+                val live = session?.takeIf { it.id == item.id }
+                val spanW = live?.snapW ?: item.w
+                val spanH = live?.snapH ?: item.h
                 val sizePx = with(density) { Size((cellW * item.w).toPx(), (cellH * item.h).toPx()) }
                 // Live reflow: while you drag, occupants slide to the cells the preview found for them
                 // (and stay there while the drop settles, until the saved layout catches up).
@@ -192,8 +265,7 @@ fun Workspace(
                 val pageWidthPx = cellWpx * cols
                 Box(
                     Modifier
-                        .offset { glide.value.round() }
-                        .size(cellW * item.w, cellH * item.h)
+                        .then(if (live != null) Modifier.liveFrame(live) else Modifier.offset { glide.value.round() }.size(cellW * item.w, cellH * item.h))
                         .onGloballyPositioned { coords.value = it }
                         .graphicsLayer {
                             // Elastic pages: while swiping, the grid stretches like an accordion and settles flat.
@@ -211,8 +283,23 @@ fun Workspace(
                         },
                     contentAlignment = Alignment.Center,
                 ) {
+                    val map = lumaMap
+                    val tone = if (settings.contrastIcons && item.type == ItemType.App && map != null && window.height > 0) {
+                        remember(map, item.x, item.y, page, homePages, origin, window, lightText) {
+                            val sw = window.width.toFloat()
+                            val sh = window.height.toFloat()
+                            app.kite.launcher.data.WallpaperLuma.tone(
+                                map, sw / sh, if (homePages <= 1) 0.5f else page / (homePages - 1f),
+                                (origin.x + item.x * cellWpx) / sw, (origin.y + item.y * cellHpx) / sh,
+                                (origin.x + (item.x + 1) * cellWpx) / sw, (origin.y + (item.y + 1) * cellHpx) / sh,
+                                lightText,
+                            )
+                        }
+                    } else null
+                    val look = WidgetLook(settings, textColor, shadow, pageShown, sizePx)
                     when (item.type) {
                         ItemType.App -> placed.app?.let { app ->
+                            CompositionLocalProvider(LocalCellTone provides tone) {
                             AppTile(
                                 app = app,
                                 iconSize = settings.iconSize.dp.dp,
@@ -227,26 +314,17 @@ fun Workspace(
                                 onDrag = actions::dragTo,
                                 onDragEnd = actions::endDrag,
                             )
-                        }
-                        ItemType.Widget -> WidgetCell(placed.item, cellW * item.w, cellH * item.h, coords, actions)
-                        ItemType.Folder -> FolderTile(placed.item, placed.folderApps, settings, shadow, actions)
-                        ItemType.Shortcut -> ShortcutTile(placed.item, settings, shadow, actions)
-                        ItemType.Clock, ItemType.Glance, ItemType.Today -> {
-                            val callbacks = ItemGestureCallbacks(
-                                onTap = null,
-                                onLongRelease = { actions.startResize(placed.item) },
-                                onDragStart = { root, local -> actions.beginDrag(DragPayload.FromWorkspace(placed.item, null), root, local, sizePx) },
-                                onDrag = actions::dragTo,
-                                onDragEnd = actions::endDrag,
-                            )
-                            Box(Modifier.fillMaxSize().itemGestures(callbacks)) {
-                                when (item.type) {
-                                    ItemType.Clock -> ClockWidget(textColor, shadow)
-                                    ItemType.Today -> TodayCard(settings)
-                                    else -> GlanceWidget(settings, textColor, shadow)
-                                }
                             }
                         }
+                        ItemType.Widget -> WidgetCell(item.widgetId, placed.item, cellW * spanW, cellH * spanH, coords, actions)
+                        ItemType.Folder -> FolderTile(placed.item, placed.folderApps, settings, shadow, actions)
+                        ItemType.Shortcut -> ShortcutTile(placed.item, settings, shadow, actions)
+                        ItemType.Stack -> WidgetStack(placed.item, editing = live != null) { child ->
+                            if (child.type == ItemType.Widget) WidgetCell(child.widgetId, placed.item, cellW * spanW, cellH * spanH, coords, actions)
+                            else BuiltinCell(child.type, placed.item, spanW, spanH, look, actions)
+                        }
+                        ItemType.Clock, ItemType.Glance, ItemType.Today, ItemType.Health, ItemType.Pet ->
+                            BuiltinCell(item.type, placed.item, spanW, spanH, look, actions)
                     }
                 }
             }
@@ -264,37 +342,35 @@ fun Workspace(
                 }
             }
 
-            resizingId?.let { id ->
-            val placed = pageItems.firstOrNull { it.item.id == id } ?: return@let
-            val item = placed.item.clampTo(cols, rows)
-            val cellWpx = with(density) { cellW.toPx() }
-            val cellHpx = with(density) { cellH.toPx() }
-            val widgets = LocalContext.current.kite.widgets
-            val spec = when (item.type) {
-                ItemType.Widget -> widgets.resizeSpec(widgets.info(item.widgetId), item.w, item.h, cellWpx, cellHpx, cols, rows)
-                ItemType.Clock -> ResizeSpec(minOf(2, item.w), 1, cols, rows)
-                ItemType.Glance -> ResizeSpec(minOf(3, item.w), 1, cols, 2)
-                ItemType.Today -> ResizeSpec(minOf(3, item.w), minOf(2, item.h), cols, rows)
-                // Folders can grow into a panel whose apps open with one tap.
-                ItemType.Folder -> ResizeSpec(1, 1, minOf(4, cols), minOf(4, rows))
-                ItemType.App, ItemType.Shortcut -> ResizeSpec(1, 1, 1, 1)
-            }
-            val layout = HomeLayout(pageItems.map { it.item })
-            ResizeFrame(
-                item = item,
-                spec = spec,
-                cellW = cellW,
-                cellH = cellH,
-                cols = cols,
-                rows = rows,
-                fits = { x, y, w, h -> layout.fits(x, y, w, h, cols, rows, except = item.id, page = page) },
-                onCommit = { x, y, w, h -> actions.resize(placed.item, x, y, w, h) },
-                onRemove = {
-                    actions.remove(placed.item)
-                    actions.finishResize()
-                },
-                onDone = actions::finishResize,
-            )
+            if (session != null && pageItems.any { it.item.id == session.id }) {
+                val placed = pageItems.first { it.item.id == session.id }
+                val item = placed.item.clampTo(cols, rows)
+                val spec = remember(item, cellWpx, cellHpx, cols, rows) { resizeSpecFor(item, context.kite.widgets, cellWpx, cellHpx, cols, rows) }
+                val layout = HomeLayout(pageItems.map { it.item })
+                ResizeFrame(
+                    item = item,
+                    session = session,
+                    spec = spec,
+                    cols = cols,
+                    rows = rows,
+                    fits = { x, y, w, h -> layout.fits(x, y, w, h, cols, rows, except = item.id, page = page) },
+                    onCommit = { x, y, w, h -> actions.resize(placed.item, x, y, w, h) },
+                    onRemove = {
+                        actions.remove(placed.item)
+                        actions.finishResize()
+                    },
+                    stack = if (item.type.isWidgetLike) StackMenu(
+                        isStack = item.type == ItemType.Stack,
+                        onAdd = { stackSheet = StackSheetRequest(item.id, edit = false) },
+                        onEdit = { stackSheet = StackSheetRequest(item.id, edit = true) },
+                        onRemoveShown = { HomeEditor.scope.launch { HomeEditor.removeFromStack(context.kite, item.id, item.stackIndex) } },
+                        onUnstack = {
+                            HomeEditor.scope.launch { HomeEditor.unstack(context.kite, item.id) }
+                            actions.finishResize()
+                        },
+                    ) else null,
+                    onDone = actions::finishResize,
+                )
             }
           }
         }
@@ -333,6 +409,29 @@ private fun DropPreview(drag: DragState, geometry: HomeGeometry, cellW: Dp, cell
     val w = payload.spanW.coerceIn(1, geometry.cols)
     val h = payload.spanH.coerceIn(1, geometry.rows)
     val hover = drag.hover?.takeIf { it.cell == target }
+    if (hover?.stackWith != null) {
+        // Right on top of a widget the same size: let go to stack them.
+        val haptics = LocalHapticFeedback.current
+        LaunchedEffect(hover.stackWith.id) { haptics.performHapticFeedback(HapticFeedbackType.SegmentTick) }
+        val shape = RoundedCornerShape(22.dp)
+        Box(
+            Modifier
+                .offset(cellW * target.x, cellH * target.y)
+                .size(cellW * w, cellH * h)
+                .padding(2.dp)
+                .background(color.copy(alpha = 0.14f), shape)
+                .border(2.5.dp, color.copy(alpha = 0.9f), shape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                "Stack",
+                style = MaterialTheme.typography.labelLarge,
+                color = Color.Black.copy(alpha = 0.85f),
+                modifier = Modifier.background(Color.White.copy(alpha = 0.9f), CircleShape).padding(horizontal = 14.dp, vertical = 6.dp),
+            )
+        }
+        return
+    }
     if (hover?.mergeWith != null) {
         // Fluid design draws the liquid merge on the drag layer; otherwise show a folder ring.
         if (LocalFluid.current) return
@@ -378,30 +477,60 @@ private fun DropPreview(drag: DragState, geometry: HomeGeometry, cellW: Dp, cell
     )
 }
 
+/** What Fluid AI's own widgets need to draw. */
+private class WidgetLook(val settings: Settings, val textColor: Color, val shadow: Shadow?, val visible: Boolean, val sizePx: Size)
+
+/** One of Fluid AI's own widgets on the grid (or inside the stack [owner]): long-press to edit, drag to move. */
 @Composable
-private fun WidgetCell(item: HomeItem, width: Dp, height: Dp, coords: CoordsHolder, actions: HomeActions) {
+private fun BuiltinCell(type: ItemType, owner: HomeItem, w: Int, h: Int, look: WidgetLook, actions: HomeActions) {
+    val callbacks = ItemGestureCallbacks(
+        onTap = if (type == ItemType.Pet) ({ OtterPoke.poke() }) else null,
+        onLongRelease = { actions.startResize(owner) },
+        onDragStart = { root, local -> actions.beginDrag(DragPayload.FromWorkspace(owner, null), root, local, look.sizePx) },
+        onDrag = actions::dragTo,
+        onDragEnd = actions::endDrag,
+    )
+    Box(Modifier.fillMaxSize().itemGestures(callbacks)) {
+        when (type) {
+            ItemType.Clock -> ClockWidget(look.textColor, look.shadow, look.settings.clockStyle)
+            ItemType.Today -> TodayCard(look.settings)
+            ItemType.Health -> SystemHealthWidget(w, h, visible = look.visible)
+            ItemType.Pet -> OtterPet(w, h, look.textColor, look.shadow, visible = look.visible)
+            else -> GlanceWidget(look.settings, look.textColor, look.shadow)
+        }
+    }
+}
+
+/** An app widget — on its own, or inside the stack [owner] (long-press and drag then act on the stack). */
+@Composable
+private fun WidgetCell(widgetId: Int, owner: HomeItem, width: Dp, height: Dp, coords: CoordsHolder, actions: HomeActions) {
     val context = LocalContext.current
     val widgets = context.kite.widgets
     val rootView = LocalView.current
-    val view = remember(item.widgetId) { widgets.view(context, item.widgetId) }
-    LaunchedEffect(item.widgetId, width, height) { widgets.updateSize(item.widgetId, width.value, height.value) }
+    val view = remember(widgetId) { widgets.view(context, widgetId) }
+    LaunchedEffect(widgetId, width, height) { widgets.updateSize(widgetId, width.value, height.value) }
 
     if (view == null) {
-        // The widget's app was uninstalled or disabled.
-        val callbacks = ItemGestureCallbacks(onTap = null, onLongRelease = { actions.startResize(item) })
+        // The widget's app was uninstalled or disabled, or it is waiting to be re-added after a restore.
+        val waiting by app.kite.launcher.backup.WidgetRestore.pending.collectAsStateWithLifecycle()
+        val restoreLabel = waiting.firstOrNull { it.id == widgetId }?.label
+        val callbacks = ItemGestureCallbacks(
+            onTap = restoreLabel?.let { { app.kite.launcher.backup.WidgetRestore.request(widgetId) } },
+            onLongRelease = { actions.startResize(owner) },
+        )
         Surface(
             shape = RoundedCornerShape(20.dp),
             color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.85f),
             modifier = Modifier.fillMaxSize().padding(6.dp).itemGestures(callbacks),
         ) {
             Box(contentAlignment = Alignment.Center) {
-                Text("Widget unavailable", style = MaterialTheme.typography.bodyMedium)
+                Text(if (restoreLabel != null) "Tap to restore $restoreLabel" else "Widget unavailable", style = MaterialTheme.typography.bodyMedium, maxLines = 2, textAlign = TextAlign.Center, modifier = Modifier.padding(8.dp))
             }
         }
         return
     }
 
-    val currentItem by rememberUpdatedState(item)
+    val currentItem by rememberUpdatedState(owner)
     val listener = remember(view) {
         object : KiteWidgetHostView.Listener {
             private fun toRoot(rawX: Float, rawY: Float): Offset {
@@ -431,93 +560,280 @@ private fun WidgetCell(item: HomeItem, width: Dp, height: Dp, coords: CoordsHold
     )
 }
 
+// ---------------------------------------------------------------- resizing
+
+private enum class Edge { Left, Top, Right, Bottom }
+
+/**
+ * A resize in progress. The frame's edges ([left]…[bottom], px in page coordinates) follow the finger
+ * exactly; [snapX]…[snapH] are the cells it will settle on when you let go.
+ */
+@Stable
+private class ResizeSession(item: HomeItem, val cellW: Float, val cellH: Float) {
+    val id = item.id
+    var left by mutableFloatStateOf(item.x * cellW)
+    var top by mutableFloatStateOf(item.y * cellH)
+    var right by mutableFloatStateOf((item.x + item.w) * cellW)
+    var bottom by mutableFloatStateOf((item.y + item.h) * cellH)
+    var snapX by mutableIntStateOf(item.x)
+    var snapY by mutableIntStateOf(item.y)
+    var snapW by mutableIntStateOf(item.w)
+    var snapH by mutableIntStateOf(item.h)
+
+    /** The edge under your finger (the settle spring leaves it alone). */
+    var held by mutableStateOf<Edge?>(null)
+    val dragging: Boolean get() = held != null
+    private var settling: Job? = null
+
+    fun snapTo(x: Int, y: Int, w: Int, h: Int) {
+        snapX = x
+        snapY = y
+        snapW = w
+        snapH = h
+    }
+
+    /** Springs the frame onto its snapped cells. */
+    fun settle(scope: CoroutineScope) {
+        settling?.cancel()
+        val from = floatArrayOf(left, top, right, bottom)
+        val to = floatArrayOf(snapX * cellW, snapY * cellH, (snapX + snapW) * cellW, (snapY + snapH) * cellH)
+        settling = scope.launch {
+            Animatable(0f).animateTo(1f, spring(dampingRatio = 0.72f, stiffness = 380f)) {
+                val t = value
+                if (held != Edge.Left) left = from[0] + (to[0] - from[0]) * t
+                if (held != Edge.Top) top = from[1] + (to[1] - from[1]) * t
+                if (held != Edge.Right) right = from[2] + (to[2] - from[2]) * t
+                if (held != Edge.Bottom) bottom = from[3] + (to[3] - from[3]) * t
+            }
+        }
+    }
+}
+
+/** Sizes and places the item from the session's live pixels (read at layout time, so dragging never recomposes it). */
+private fun Modifier.liveFrame(s: ResizeSession) = layout { measurable, _ ->
+    val w = (s.right - s.left).roundToInt().coerceAtLeast(1)
+    val h = (s.bottom - s.top).roundToInt().coerceAtLeast(1)
+    val p = measurable.measure(Constraints.fixed(w, h))
+    layout(w, h) { p.place(s.left.roundToInt(), s.top.roundToInt()) }
+}
+
+/** Past a limit the edge still gives a little, with growing resistance (at most [limit] px). */
+private fun rubber(v: Float, lo: Float, hi: Float, limit: Float): Float = when {
+    v > hi -> hi + limit * (1f - 1f / (1f + (v - hi) / limit))
+    v < lo -> lo - limit * (1f - 1f / (1f + (lo - v) / limit))
+    else -> v
+}
+
+private fun resizeSpecFor(item: HomeItem, widgets: Widgets, cellWpx: Float, cellHpx: Float, cols: Int, rows: Int): ResizeSpec {
+    fun childSpec(c: StackChild) =
+        if (c.type == ItemType.Widget) widgets.resizeSpec(widgets.info(c.widgetId), item.w, item.h, cellWpx, cellHpx, cols, rows)
+        else builtinSpec(c.type, item.w, item.h, cols, rows)
+    return when (item.type) {
+        // Folders can grow into a panel whose apps open with one tap.
+        ItemType.Folder -> ResizeSpec(1, 1, minOf(4, cols), minOf(4, rows))
+        ItemType.App, ItemType.Shortcut -> ResizeSpec(1, 1, 1, 1)
+        // A stack can only take sizes every widget in it allows.
+        else -> item.asStackChildren.map(::childSpec).reduceOrNull { a, b -> a.and(b, item.w, item.h) } ?: ResizeSpec(item.w, item.h, item.w, item.h)
+    }
+}
+
+/** Stack actions in the long-press toolbar. */
+private class StackMenu(
+    val isStack: Boolean,
+    val onAdd: () -> Unit,
+    val onEdit: () -> Unit,
+    val onRemoveShown: () -> Unit,
+    val onUnstack: () -> Unit,
+)
+
 @Composable
 private fun ResizeFrame(
     item: HomeItem,
+    session: ResizeSession,
     spec: ResizeSpec,
-    cellW: Dp,
-    cellH: Dp,
     cols: Int,
     rows: Int,
     fits: (Int, Int, Int, Int) -> Boolean,
     onCommit: (Int, Int, Int, Int) -> Unit,
     onRemove: () -> Unit,
+    stack: StackMenu?,
     onDone: () -> Unit,
 ) {
-    val density = LocalDensity.current
-    val cellWpx = with(density) { cellW.toPx() }
-    val cellHpx = with(density) { cellH.toPx() }
     val haptics = LocalHapticFeedback.current
     val cs = MaterialTheme.colorScheme
+    val scope = rememberCoroutineScope()
+    val cw = session.cellW
+    val ch = session.cellH
+    val pageW = cw * cols
+    val pageH = ch * rows
+    val fitsNow by rememberUpdatedState(fits)
+    val commit by rememberUpdatedState(onCommit)
+    val current by rememberUpdatedState(item)
+    val specNow by rememberUpdatedState(spec)
 
-    var x by remember(item) { mutableIntStateOf(item.x) }
-    var y by remember(item) { mutableIntStateOf(item.y) }
-    var w by remember(item) { mutableIntStateOf(item.w) }
-    var h by remember(item) { mutableIntStateOf(item.h) }
-    val start = remember(item) { IntArray(4) }
+    // A handle near the screen edge must never turn into "back" (which would end the resize mid-drag).
+    BackHandler(enabled = session.dragging) {}
 
-    fun begin() {
-        start[0] = x; start[1] = y; start[2] = w; start[3] = h
-    }
-
-    fun propose(nx: Int, ny: Int, nw: Int, nh: Int) {
-        if ((nx != x || ny != y || nw != w || nh != h) && fits(nx, ny, nw, nh)) {
-            x = nx; y = ny; w = nw; h = nh
-            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+    // The saved layout changed under us (or caught up differently): settle onto it.
+    LaunchedEffect(item.x, item.y, item.w, item.h) {
+        if (!session.dragging && (session.snapX != item.x || session.snapY != item.y || session.snapW != item.w || session.snapH != item.h)) {
+            session.snapTo(item.x, item.y, item.w, item.h)
+            session.settle(scope)
         }
     }
 
-    fun commit() = onCommit(x, y, w, h)
+    // Per drag: the cell range the dragged edge may snap to (nothing pushes neighbours), and where it started.
+    val range = remember { IntArray(2) }
+    val base = remember { IntArray(4) }
+    val startEdge = remember { FloatArray(1) }
 
+    fun begin(edge: Edge) {
+        val sp = specNow
+        val x = session.snapX
+        val y = session.snapY
+        val w = session.snapW
+        val h = session.snapH
+        base[0] = x
+        base[1] = y
+        base[2] = w
+        base[3] = h
+        when (edge) {
+            Edge.Right -> {
+                var maxW = w
+                while (maxW + 1 <= minOf(sp.maxW, cols - x) && fitsNow(x, y, maxW + 1, h)) maxW++
+                range[0] = x + minOf(sp.minW, w)
+                range[1] = x + maxW
+                startEdge[0] = session.right
+            }
+            Edge.Left -> {
+                val r = x + w
+                var minX = x
+                while (minX - 1 >= maxOf(0, r - sp.maxW) && fitsNow(minX - 1, y, r - minX + 1, h)) minX--
+                range[0] = minX
+                range[1] = r - minOf(sp.minW, w)
+                startEdge[0] = session.left
+            }
+            Edge.Bottom -> {
+                var maxH = h
+                while (maxH + 1 <= minOf(sp.maxH, rows - y) && fitsNow(x, y, w, maxH + 1)) maxH++
+                range[0] = y + minOf(sp.minH, h)
+                range[1] = y + maxH
+                startEdge[0] = session.bottom
+            }
+            Edge.Top -> {
+                val b = y + h
+                var minY = y
+                while (minY - 1 >= maxOf(0, b - sp.maxH) && fitsNow(x, minY - 1, w, b - minY + 1)) minY--
+                range[0] = minY
+                range[1] = b - minOf(sp.minH, h)
+                startEdge[0] = session.top
+            }
+        }
+        session.held = edge
+    }
+
+    fun move(edge: Edge, delta: Offset) {
+        if (session.held != edge) return
+        val horizontal = edge == Edge.Left || edge == Edge.Right
+        val cell = if (horizontal) cw else ch
+        val raw = startEdge[0] + if (horizontal) delta.x else delta.y
+        val e = rubber(raw, range[0] * cell, range[1] * cell, cell * 0.28f)
+        val snapped = (e / cell).roundToInt().coerceIn(range[0], range[1])
+        val x = base[0]
+        val y = base[1]
+        val w = base[2]
+        val h = base[3]
+        when (edge) {
+            Edge.Left -> session.left = e
+            Edge.Right -> session.right = e
+            Edge.Top -> session.top = e
+            Edge.Bottom -> session.bottom = e
+        }
+        val next = when (edge) {
+            Edge.Left -> intArrayOf(snapped, y, x + w - snapped, h)
+            Edge.Right -> intArrayOf(x, y, snapped - x, h)
+            Edge.Top -> intArrayOf(x, snapped, w, y + h - snapped)
+            Edge.Bottom -> intArrayOf(x, y, w, snapped - y)
+        }
+        if (next[0] != session.snapX || next[1] != session.snapY || next[2] != session.snapW || next[3] != session.snapH) {
+            session.snapTo(next[0], next[1], next[2], next[3])
+            haptics.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick)
+        }
+    }
+
+    fun end(edge: Edge) {
+        if (session.held != edge) return
+        session.held = null
+        val it = current
+        if (session.snapX != it.x || session.snapY != it.y || session.snapW != it.w || session.snapH != it.h) {
+            commit(session.snapX, session.snapY, session.snapW, session.snapH)
+        }
+        session.settle(scope)
+    }
+
+    // Where it will snap to: a dashed outline that glides from cell to cell while you drag.
+    val snapSpring = spring<Float>(dampingRatio = 0.8f, stiffness = 520f)
+    val sl = animateFloatAsState(session.snapX * cw, snapSpring, label = "snapL")
+    val st = animateFloatAsState(session.snapY * ch, snapSpring, label = "snapT")
+    val sr = animateFloatAsState((session.snapX + session.snapW) * cw, snapSpring, label = "snapR")
+    val sb = animateFloatAsState((session.snapY + session.snapH) * ch, snapSpring, label = "snapB")
+    val outline = animateFloatAsState(if (session.dragging) 1f else 0f, spring(stiffness = 400f), label = "snapOutline")
     Box(
         Modifier
-            .offset(cellW * x, cellH * y)
-            .size(cellW * w, cellH * h),
-    ) {
-        Box(
-            Modifier
-                .fillMaxSize()
-                .padding(2.dp)
-                .border(2.dp, cs.primary, RoundedCornerShape(20.dp)),
-        )
-        if (spec.horizontal) {
-            Handle(Alignment.CenterStart, Offset(-1f, 0f), ::begin, { d ->
-                val (sx, _, sw) = Triple(start[0], start[1], start[2])
-                val nx = (sx + (d / cellWpx).roundToInt()).coerceIn(maxOf(0, sx + sw - spec.maxW), sx + sw - spec.minW)
-                propose(nx, y, sx + sw - nx, h)
-            }, ::commit)
-            Handle(Alignment.CenterEnd, Offset(1f, 0f), ::begin, { d ->
-                val nw = (start[2] + (d / cellWpx).roundToInt()).coerceIn(spec.minW, minOf(spec.maxW, cols - start[0]))
-                propose(x, y, nw, h)
-            }, ::commit)
-        }
-        if (spec.vertical) {
-            Handle(Alignment.TopCenter, Offset(0f, -1f), ::begin, { d ->
-                val sy = start[1]
-                val sh = start[3]
-                val ny = (sy + (d / cellHpx).roundToInt()).coerceIn(maxOf(0, sy + sh - spec.maxH), sy + sh - spec.minH)
-                propose(x, ny, w, sy + sh - ny)
-            }, ::commit)
-            Handle(Alignment.BottomCenter, Offset(0f, 1f), ::begin, { d ->
-                val nh = (start[3] + (d / cellHpx).roundToInt()).coerceIn(spec.minH, minOf(spec.maxH, rows - start[1]))
-                propose(x, y, w, nh)
-            }, ::commit)
-        }
+            .fillMaxSize()
+            .drawBehind {
+                val a = outline.value
+                if (a < 0.01f) return@drawBehind
+                val inset = 4.dp.toPx()
+                val tl = Offset(sl.value + inset, st.value + inset)
+                val box = Size(sr.value - sl.value - inset * 2, sb.value - st.value - inset * 2)
+                if (box.width <= 0f || box.height <= 0f) return@drawBehind
+                val r = CornerRadius(20.dp.toPx())
+                drawRoundRect(Color.White.copy(alpha = 0.10f * a), tl, box, r)
+                drawRoundRect(
+                    Color.White.copy(alpha = 0.75f * a), tl, box, r,
+                    style = Stroke(1.5.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(8.dp.toPx(), 6.dp.toPx()))),
+                )
+            },
+    )
+    // The frame itself, hugging the live edges.
+    Box(
+        Modifier
+            .liveFrame(session)
+            .padding(2.dp)
+            .border(2.dp, cs.primary, RoundedCornerShape(20.dp)),
+    )
+    if (spec.horizontal) {
+        ResizeHandle(Edge.Left, session, pageW, pageH, ::begin, ::move, ::end)
+        ResizeHandle(Edge.Right, session, pageW, pageH, ::begin, ::move, ::end)
+    }
+    if (spec.vertical) {
+        ResizeHandle(Edge.Top, session, pageW, pageH, ::begin, ::move, ::end)
+        ResizeHandle(Edge.Bottom, session, pageW, pageH, ::begin, ::move, ::end)
     }
 
-    // Toolbar above the frame (or below it when the item sits on the top row).
-    val toolbarY = if (y > 0) cellH * y - 52.dp else cellH * (y + h) + 4.dp
+    // Toolbar above the frame (or below it near the top), clear of the handles.
+    var bar by remember { mutableStateOf(IntSize.Zero) }
     Surface(
         shape = CircleShape,
         color = cs.surfaceContainerHigh,
         shadowElevation = 6.dp,
-        modifier = Modifier.offset(cellW * x + 8.dp, toolbarY),
+        modifier = Modifier
+            .offset {
+                val gap = 30.dp.toPx()
+                val x = ((session.left + session.right) / 2f - bar.width / 2f).coerceIn(0f, (pageW - bar.width).coerceAtLeast(0f))
+                val above = session.top - gap - bar.height
+                val y = (if (above >= 0f) above else session.bottom + gap).coerceIn(0f, (pageH - bar.height).coerceAtLeast(0f))
+                IntOffset(x.roundToInt(), y.roundToInt())
+            }
+            .onSizeChanged { bar = it },
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = onRemove) {
                 Icon(Icons.Outlined.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
                 Text("Remove", modifier = Modifier.padding(start = 6.dp))
             }
+            if (stack != null) StackButton(stack)
             TextButton(onClick = onDone) {
                 Icon(Icons.Outlined.Done, contentDescription = null, modifier = Modifier.size(18.dp))
                 Text("Done", modifier = Modifier.padding(start = 6.dp))
@@ -527,45 +843,183 @@ private fun ResizeFrame(
 }
 
 @Composable
-private fun BoxScope.Handle(
-    alignment: Alignment,
-    direction: Offset,
-    onStart: () -> Unit,
-    onMove: (Float) -> Unit,
-    onEnd: () -> Unit,
+private fun StackButton(menu: StackMenu) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        TextButton(onClick = { if (menu.isStack) open = true else menu.onAdd() }) {
+            Icon(Icons.Outlined.Layers, contentDescription = null, modifier = Modifier.size(18.dp))
+            Text(if (menu.isStack) "Stack" else "Stack widgets", modifier = Modifier.padding(start = 6.dp))
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            DropdownMenuItem(
+                text = { Text("Add to stack") },
+                leadingIcon = { Icon(Icons.Outlined.Add, contentDescription = null) },
+                onClick = {
+                    open = false
+                    menu.onAdd()
+                },
+            )
+            DropdownMenuItem(
+                text = { Text("Edit stack") },
+                leadingIcon = { Icon(Icons.Outlined.Edit, contentDescription = null) },
+                onClick = {
+                    open = false
+                    menu.onEdit()
+                },
+            )
+            DropdownMenuItem(
+                text = { Text("Remove from stack") },
+                leadingIcon = { Icon(Icons.Outlined.RemoveCircleOutline, contentDescription = null) },
+                onClick = {
+                    open = false
+                    menu.onRemoveShown()
+                },
+            )
+            DropdownMenuItem(
+                text = { Text("Unstack") },
+                leadingIcon = { Icon(Icons.Outlined.ViewAgenda, contentDescription = null) },
+                onClick = {
+                    open = false
+                    menu.onUnstack()
+                },
+            )
+        }
+    }
+}
+
+/**
+ * One resize handle: a 48 dp touch target on the frame's edge, kept inside the page and excluded from the
+ * system back gesture. The finger is tracked in root coordinates, so the edge follows it pixel for pixel.
+ */
+@Composable
+private fun ResizeHandle(
+    edge: Edge,
+    session: ResizeSession,
+    pageW: Float,
+    pageH: Float,
+    onStart: (Edge) -> Unit,
+    onMove: (Edge, Offset) -> Unit,
+    onEnd: (Edge) -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
     val start by rememberUpdatedState(onStart)
     val move by rememberUpdatedState(onMove)
     val end by rememberUpdatedState(onEnd)
-    val horizontal = direction.x != 0f
+    val coords = remember { CoordsHolder() }
+    val touch = 48.dp
+    fun centre(): Offset = when (edge) {
+        Edge.Left -> Offset(session.left, (session.top + session.bottom) / 2f)
+        Edge.Right -> Offset(session.right, (session.top + session.bottom) / 2f)
+        Edge.Top -> Offset((session.left + session.right) / 2f, session.top)
+        Edge.Bottom -> Offset((session.left + session.right) / 2f, session.bottom)
+    }
+    fun Density.box(): Offset {
+        val half = touch.toPx() / 2f
+        val inset = 2.dp.toPx()
+        val c = centre()
+        return Offset(
+            c.x.coerceIn(half + inset, (pageW - half - inset).coerceAtLeast(half + inset)),
+            c.y.coerceIn(half + inset, (pageH - half - inset).coerceAtLeast(half + inset)),
+        )
+    }
     Box(
-        contentAlignment = Alignment.Center,
-        modifier = Modifier
-            .align(alignment)
-            .offset(x = 18.dp * direction.x, y = 18.dp * direction.y)
-            .size(40.dp)
-            .pointerInput(Unit) {
-                var total = 0f
-                detectDragGestures(
-                    onDragStart = {
-                        total = 0f
-                        start()
-                    },
-                    onDragEnd = { end() },
-                    onDragCancel = { end() },
-                ) { change, amount ->
-                    change.consume()
-                    total += if (horizontal) amount.x else amount.y
-                    move(total)
+        Modifier
+            .offset {
+                val b = box()
+                IntOffset((b.x - touch.toPx() / 2f).roundToInt(), (b.y - touch.toPx() / 2f).roundToInt())
+            }
+            .size(touch)
+            .onGloballyPositioned { coords.value = it }
+            .systemGestureExclusion()
+            .pointerInput(edge) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    down.consume()
+                    val origin = coords.toRoot(down.position)
+                    start(edge)
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!change.pressed) {
+                                change.consume()
+                                break
+                            }
+                            change.consume()
+                            move(edge, coords.toRoot(change.position) - origin)
+                        }
+                    } finally {
+                        end(edge)
+                    }
                 }
+            }
+            .drawBehind {
+                // The dot sits on the frame's edge, even when the touch target is pushed inwards.
+                val half = size.width / 2f
+                val r = (if (session.held == edge) 11.dp else 9.dp).toPx()
+                val c = centre() - box() + Offset(half, half)
+                val dot = Offset(c.x.coerceIn(r, size.width - r), c.y.coerceIn(r, size.height - r))
+                drawCircle(Color.Black.copy(alpha = 0.18f), r + 2.dp.toPx(), dot)
+                drawCircle(cs.primary, r, dot)
+                drawCircle(cs.onPrimary, r, dot, style = Stroke(2.dp.toPx()))
             },
-    ) {
-        Box(
-            Modifier
-                .size(18.dp)
-                .background(cs.primary, CircleShape)
-                .border(2.dp, cs.onPrimary, CircleShape),
+    )
+}
+
+// ---------------------------------------------------------------- stacks
+
+/** Which stack sheet is open, for which home item. */
+private data class StackSheetRequest(val id: Long, val edit: Boolean)
+
+@Composable
+private fun StackSheets(
+    req: StackSheetRequest,
+    items: List<HomeItem>,
+    cellWpx: Float,
+    cellHpx: Float,
+    cols: Int,
+    rows: Int,
+    binder: WidgetBinder,
+    onClose: (StackSheetRequest?) -> Unit,
+    onFinish: () -> Unit,
+) {
+    val context = LocalContext.current
+    val item = items.firstOrNull { it.id == req.id }?.takeIf { it.type.isWidgetLike }
+    if (item == null) {
+        LaunchedEffect(Unit) { onClose(null) }
+        return
+    }
+    fun added(child: StackChild) {
+        HomeEditor.scope.launch { HomeEditor.addToStack(context.kite, item.id, child) }
+    }
+    if (req.edit && item.type == ItemType.Stack) {
+        EditStackSheet(
+            children = item.stackChildren,
+            shown = item.stackIndex,
+            onChange = { list, index -> HomeEditor.scope.launch { HomeEditor.editStack(context.kite, item.id, list, index) } },
+            onAdd = { onClose(req.copy(edit = false)) },
+            onDismiss = { onClose(null) },
+        )
+    } else {
+        AddToStackSheet(
+            w = item.w,
+            h = item.h,
+            have = item.asStackChildren,
+            cellWidthPx = cellWpx,
+            cellHeightPx = cellHpx,
+            cols = cols,
+            rows = rows,
+            onPickBuiltin = { type ->
+                onClose(null)
+                onFinish()
+                added(StackChild(type))
+            },
+            onPick = { info ->
+                onClose(null)
+                onFinish()
+                binder.bind(info) { id -> added(StackChild(ItemType.Widget, id)) }
+            },
+            onDismiss = { onClose(null) },
         )
     }
 }

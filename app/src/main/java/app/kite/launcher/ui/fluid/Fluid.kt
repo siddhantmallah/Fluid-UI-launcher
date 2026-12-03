@@ -22,6 +22,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.composed
 import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.geometry.Offset
@@ -67,53 +68,84 @@ val LocalGlass = androidx.compose.runtime.staticCompositionLocalOf { GlassLook()
  * Frosted "liquid glass": a translucent fill that's brighter at the top, a soft specular highlight in the
  * top-left corner, and a bright-to-faint rim — the look of the glass pills in the reference design.
  */
-fun Modifier.liquidGlass(shape: Shape, tint: Color = Color.White, fill: Float = 0.2f, rim: Float = 0.55f): Modifier =
+fun Modifier.liquidGlass(
+    shape: Shape,
+    tint: Color = Color.White,
+    fill: Float = 0.2f,
+    rim: Float = 0.55f,
+    lens: Boolean = true,
+    shadow: Boolean = true,
+): Modifier =
     composed {
         val glass = LocalGlass.current
-        glassLayers(shape, tint, (fill * glass.fillScale).coerceIn(0f, 1f), (rim * glass.rimScale).coerceIn(0f, 1f), glass.on && glass.amount > 0.35f)
+        val backdrop = LocalGlassBackdrop.current
+        if (lens && backdrop != null && lensSupported) {
+            // Real glass: what's behind, bent at the edges, blurred and lit.
+            lensGlass(shape, tint, fill, rim, glass, backdrop, shadow)
+        } else {
+            glassLayers(shape, tint, (fill * glass.fillScale).coerceIn(0f, 1f), (rim * glass.rimScale).coerceIn(0f, 1f), glass.on)
+        }
     }
 
-private fun Modifier.glassLayers(shape: Shape, tint: Color, fill: Float, rim: Float, refraction: Boolean): Modifier =
+/**
+ * Glass where the backdrop can't be seen (another window, older Android): a clear body with Apple's lighting —
+ * a hairline rim that catches the light on the top-left and bottom-right edges, an inner glow along the bevel
+ * and a soft sheen — instead of a milky fill.
+ */
+private fun Modifier.glassLayers(shape: Shape, tint: Color, fill: Float, rim: Float, bevel: Boolean): Modifier =
     this
         .clip(shape)
-        .background(Brush.verticalGradient(listOf(tint.copy(alpha = (fill * 1.3f).coerceAtMost(1f)), tint.copy(alpha = fill * 0.65f))), shape)
-        .drawBehind {
-            drawRect(
-                Brush.radialGradient(
-                    listOf(Color.White.copy(alpha = 0.28f * rim), Color.Transparent),
-                    center = Offset(
-                        size.width * (0.18f + 0.3f * FluidSensors.tilt.x),
-                        size.height * (0.05f + 0.35f * FluidSensors.tilt.y),
-                    ),
-                    radius = size.maxDimension * 0.55f,
-                ),
+        .background(Brush.verticalGradient(listOf(tint.copy(alpha = (fill * 1.15f).coerceAtMost(1f)), tint.copy(alpha = fill * 0.7f))), shape)
+        .drawWithCache {
+            // Shapes and brushes built once per size; only the tilt-driven sheen moves per frame.
+            val o = shape.createOutline(size, layoutDirection, this)
+            val c = Offset(size.width / 2f, size.height / 2f)
+            val rimBrush = Brush.sweepGradient(
+                0f to Color.White.copy(alpha = 0.25f * rim),
+                0.125f to Color.White.copy(alpha = 0.95f * rim),
+                0.25f to Color.White.copy(alpha = 0.25f * rim),
+                0.375f to Color.White.copy(alpha = 0.08f * rim),
+                0.5f to Color.White.copy(alpha = 0.3f * rim),
+                0.625f to Color.White.copy(alpha = 1f * rim),
+                0.75f to Color.White.copy(alpha = 0.3f * rim),
+                0.875f to Color.White.copy(alpha = 0.08f * rim),
+                1f to Color.White.copy(alpha = 0.25f * rim),
+                center = c,
             )
-        }
-        .border(
-            1.dp,
-            Brush.linearGradient(
-                listOf(Color.White.copy(alpha = rim), Color.White.copy(alpha = 0.05f), Color.White.copy(alpha = rim * 0.45f)),
-                start = Offset.Zero,
-                end = Offset.Infinite,
-            ),
-            shape,
-        )
-        .then(
-            // Liquid Glass: a second, inner light line where real glass bends the light at its edge.
-            if (refraction) {
-                Modifier.drawBehind {
-                    val o = outline(shape)
-                    drawOutlineStroke(o, Color.White.copy(alpha = 0.16f * rim), 3.dp.toPx())
+            val rimStroke = androidx.compose.ui.graphics.drawscope.Stroke(1.4.dp.toPx())
+            val glowWide = androidx.compose.ui.graphics.drawscope.Stroke(6.dp.toPx())
+            val glowThin = androidx.compose.ui.graphics.drawscope.Stroke(3.dp.toPx())
+            val glow = Color.White.copy(alpha = 0.10f * rim)
+            val sheen = listOf(Color.White.copy(alpha = 0.18f * rim), Color.Transparent)
+            onDrawBehind {
+                drawRect(
+                    Brush.radialGradient(
+                        sheen,
+                        center = Offset(
+                            size.width * (0.2f + 0.3f * FluidSensors.tilt.x),
+                            size.height * (0.0f + 0.35f * FluidSensors.tilt.y),
+                        ),
+                        radius = size.maxDimension * 0.6f,
+                    ),
+                )
+                // Inner glow: light gathering inside the rounded edge.
+                if (bevel) {
+                    drawOutline(o, glow, style = glowWide)
+                    drawOutline(o, glow, style = glowThin)
                 }
-            } else {
-                Modifier
-            },
-        )
+                // The rim: brightest where the edge faces the light, again on the far edge, faint on the sides.
+                drawOutline(o, rimBrush, style = rimStroke)
+            }
+        }
 
 private fun androidx.compose.ui.graphics.drawscope.DrawScope.outline(shape: Shape) = shape.createOutline(size, layoutDirection, this)
 
 private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawOutlineStroke(o: androidx.compose.ui.graphics.Outline, color: Color, width: Float) {
     drawOutline(o, color, style = androidx.compose.ui.graphics.drawscope.Stroke(width))
+}
+
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawOutlineStroke(o: androidx.compose.ui.graphics.Outline, brush: Brush, width: Float) {
+    drawOutline(o, brush, style = androidx.compose.ui.graphics.drawscope.Stroke(width))
 }
 
 /**

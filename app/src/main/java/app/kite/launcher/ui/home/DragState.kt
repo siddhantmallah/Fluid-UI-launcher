@@ -12,6 +12,7 @@ import app.kite.launcher.AppItem
 import app.kite.launcher.data.HomeItem
 import app.kite.launcher.data.HomeLayout
 import app.kite.launcher.data.ItemType
+import app.kite.launcher.data.isWidgetLike
 import kotlin.math.floor
 import kotlin.math.roundToInt
 
@@ -160,12 +161,14 @@ data class Hover(
     val cell: DropTarget.Cell,
     val mergeWith: HomeItem? = null,
     val displaced: Map<Long, Pair<Int, Int>> = emptyMap(),
+    /** A widget held exactly over another of the same size: dropping stacks them. */
+    val stackWith: HomeItem? = null,
 )
 
 /** How a drop should be applied, decided by the live preview. */
-data class DropPlan(val merge: Boolean, val displaced: Map<Long, Pair<Int, Int>>)
+data class DropPlan(val merge: Boolean, val displaced: Map<Long, Pair<Int, Int>>, val stackWith: Long? = null)
 
-fun Hover.toPlan() = DropPlan(merge = mergeWith != null, displaced = displaced)
+fun Hover.toPlan() = DropPlan(merge = mergeWith != null, displaced = displaced, stackWith = stackWith?.id)
 
 /** The release animation: the ghost flies [from] → [to] and ends at [endScale] (0 = swallowed). */
 data class Settle(
@@ -200,6 +203,12 @@ fun DragState.readHover(g: HomeGeometry, items: List<HomeItem>, iconCenterLift: 
     }
     val blockers = pageItems.filter { it.overlaps(cell.x, cell.y, w, h) }
     if (blockers.isEmpty()) return Hover(cell)
+    // A widget lined up exactly on another widget of the same size: offer to stack them (like iOS).
+    val dragged = (p as? DragPayload.FromWorkspace)?.item
+    if (dragged != null && dragged.type.isWidgetLike && blockers.size == 1) {
+        val b = blockers[0]
+        if (b.type.isWidgetLike && b.x == cell.x && b.y == cell.y && b.w == w && b.h == h) return Hover(cell, stackWith = b)
+    }
     // Reserve the landing area, then nudge each blocker to the closest free spot (often the dragged item's old cell).
     var layout = HomeLayout(pageItems).add(ItemType.App, "\u0000hole", cell.x, cell.y, w, h, cell.page)
     val moved = LinkedHashMap<Long, Pair<Int, Int>>()
