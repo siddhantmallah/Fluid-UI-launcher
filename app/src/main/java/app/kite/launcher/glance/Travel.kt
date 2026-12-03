@@ -3,19 +3,15 @@ package app.kite.launcher.glance
 import android.content.Context
 import android.content.Intent
 import android.location.Address
-import android.location.Geocoder
 import android.location.Location
 import android.net.Uri
-import android.os.Build
+import app.kite.launcher.system.SafeGeocoder
 import app.kite.launcher.system.SystemActions
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
-import kotlin.coroutines.resume
 import kotlin.math.roundToInt
 
 data class Place(val lat: Double, val lng: Double)
@@ -51,8 +47,12 @@ object Travel {
 
     fun openDirections(context: Context, dest: Place) {
         val nav = Intent(Intent.ACTION_VIEW, Uri.parse("google.navigation:q=${dest.lat},${dest.lng}"))
+        // Phones without Google Maps (Huawei Petal Maps, HERE, OsmAnd…) take a plain geo: point.
+        val geo = Intent(Intent.ACTION_VIEW, Uri.parse("geo:${dest.lat},${dest.lng}?q=${dest.lat},${dest.lng}"))
         val web = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/maps/dir/?api=1&destination=${dest.lat},${dest.lng}&travelmode=driving"))
-        if (!SystemActions.start(context, nav) && !SystemActions.start(context, web)) SystemActions.toast(context, "No maps app found")
+        if (!SystemActions.start(context, nav) && !SystemActions.start(context, geo) && !SystemActions.start(context, web)) {
+            SystemActions.toast(context, "No maps app found")
+        }
     }
 
     private suspend fun geocode(context: Context, address: String): Place? {
@@ -65,26 +65,9 @@ object Travel {
         places[key]?.let { return it }
         // Don't hammer the geocoder for an address it couldn't find recently.
         failedPlaces[key]?.let { if (System.currentTimeMillis() - it < 30 * 60_000L) return null }
-        if (!Geocoder.isPresent()) return null
-        val geocoder = Geocoder(context)
-        val result: Address? = if (Build.VERSION.SDK_INT >= 33) {
-            withTimeoutOrNull(8_000) {
-                suspendCancellableCoroutine { cont ->
-                    geocoder.getFromLocationName(address, 1, object : Geocoder.GeocodeListener {
-                        override fun onGeocode(addresses: MutableList<Address>) {
-                            if (cont.isActive) cont.resume(addresses.firstOrNull())
-                        }
-
-                        override fun onError(errorMessage: String?) {
-                            if (cont.isActive) cont.resume(null)
-                        }
-                    })
-                }
-            }
-        } else {
-            @Suppress("DEPRECATION")
-            runCatching { geocoder.getFromLocationName(address, 1)?.firstOrNull() }.getOrNull()
-        }
+        // No geocoder on many phones without Google services: only map-picked places (geo:) get drive times there.
+        if (!SafeGeocoder.available()) return null
+        val result: Address? = SafeGeocoder.byName(context, address, max = 1, timeoutMs = 8_000).firstOrNull()
         val place = result?.takeIf { it.hasLatitude() && it.hasLongitude() }?.let { Place(it.latitude, it.longitude) }
         if (place != null) places[key] = place else failedPlaces[key] = System.currentTimeMillis()
         return place

@@ -10,8 +10,11 @@ coroutines = "1.10.2"
 genaiPrompt = "1.0.0-beta5"
 playAppUpdate = "2.1.0"
 profileInstaller = "1.4.1"
+window = "1.5.0"
 
 [libraries]
+# Fold and hinge positions (book / tabletop postures) for foldables.
+androidx-window = { group = "androidx.window", name = "window", version.ref = "window" }
 androidx-profileinstaller = { group = "androidx.profileinstaller", name = "profileinstaller", version.ref = "profileInstaller" }
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
 androidx-activity-compose = { group = "androidx.activity", name = "activity-compose", version.ref = "activityCompose" }

@@ -61,7 +61,10 @@ class MainActivity : ComponentActivity() {
                 app.kite.launcher.ui.components.LocalQuiet provides settings.quietMode,
                 app.kite.launcher.ui.fluid.LocalGlass provides app.kite.launcher.ui.fluid.GlassLook(settings.liquidGlass, settings.glassAmount),
             ) {
-                LauncherRoot(vm, onAddWidget = ::addWidget)
+                // Window size and fold posture, so home, drawer and sheets adapt to wide phones, foldables and tablets.
+                app.kite.launcher.ui.adaptive.ProvideWindowLayout {
+                    LauncherRoot(vm, onAddWidget = ::addWidget)
+                }
             }
         }
     }

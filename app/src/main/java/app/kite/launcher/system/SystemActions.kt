@@ -32,6 +32,9 @@ object SystemActions {
         false
     } catch (e: SecurityException) {
         false
+    } catch (e: RuntimeException) {
+        // Some ROMs throw other runtime errors for missing or disabled handlers; never take the launcher down.
+        false
     }
 
     fun toast(context: Context, message: String) {
@@ -58,10 +61,18 @@ object SystemActions {
             start(context, Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_CALENDAR))
     }
 
-    fun voiceSearch(context: Context) {
+    /** Some app (the Google app, or another assistant) takes voice searches. */
+    fun hasVoiceSearch(context: Context): Boolean =
+        Gms.canHandle(context, Intent(RecognizerIntent.ACTION_WEB_SEARCH)) || Gms.canHandle(context, Intent(Intent.ACTION_VOICE_COMMAND))
+
+    /** Voice search; with no voice app (phones without Google), the search engine's page in the browser instead. */
+    fun voiceSearch(context: Context, engine: WebEngine = WebEngine.Google) {
         val ok = start(context, Intent(RecognizerIntent.ACTION_WEB_SEARCH)) ||
             start(context, Intent(Intent.ACTION_VOICE_COMMAND))
-        if (!ok) toast(context, "No voice assistant found")
+        if (ok) return
+        val home = Uri.parse(engine.urlPrefix ?: "https://www.google.com/").let { "${it.scheme}://${it.host}/" }
+        if (start(context, Intent(Intent.ACTION_VIEW, Uri.parse(home)))) toast(context, "No voice search on this phone — opened web search")
+        else toast(context, "No voice assistant found")
     }
 
     fun webSearch(context: Context, query: String, engine: WebEngine) {
@@ -75,9 +86,12 @@ object SystemActions {
         if (!ok) toast(context, "No browser found")
     }
 
+    /** Play Store search; the Google Play website when the Play Store app is missing or turned off. */
     fun searchPlayStore(context: Context, query: String) {
-        start(context, Intent(Intent.ACTION_VIEW, Uri.parse("market://search?q=${Uri.encode(query)}&c=apps"))) ||
+        val market = Intent(Intent.ACTION_VIEW, Uri.parse("market://search?q=${Uri.encode(query)}&c=apps")).setPackage(Gms.PLAY_STORE)
+        val ok = (Gms.playStore(context) && start(context, market)) ||
             start(context, Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/search?q=${Uri.encode(query)}&c=apps")))
+        if (!ok) toast(context, "No browser found")
     }
 
     fun openUrl(context: Context, text: String) {
@@ -137,7 +151,24 @@ object SystemActions {
     }
 
     /** The standalone Google Lens app, if installed — the only Lens a third-party launcher may open directly. */
-    fun lensAppIntent(context: Context): Intent? = context.packageManager.getLaunchIntentForPackage("com.google.ar.lens")
+    fun lensAppIntent(context: Context): Intent? = runCatching { context.packageManager.getLaunchIntentForPackage("com.google.ar.lens") }.getOrNull()
+
+    /**
+     * Whether to offer Lens at all: the standalone Lens app, or the Google app's "Search with Lens" plus a camera
+     * to take the photo. False on phones without Google (Huawei, Fire, AOSP), so the button stays hidden there.
+     */
+    fun lensAvailable(context: Context): Boolean {
+        val now = android.os.SystemClock.elapsedRealtime()
+        lensCheck?.let { (ok, at) -> if (now - at < 60_000L) return ok }
+        val ok = lensAppIntent(context) != null || Gms.googleApp(context) && (
+            Gms.canHandle(context, Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE)) ||
+                Gms.canHandle(context, Intent(android.provider.MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA))
+            )
+        lensCheck = ok to now
+        return ok
+    }
+
+    @Volatile private var lensCheck: Pair<Boolean, Long>? = null
 
     /** A fresh, empty file (in Kite's cache) for the camera to save the Lens photo into. */
     fun newLensPhotoUri(context: Context): Uri? = runCatching {
@@ -164,7 +195,7 @@ object SystemActions {
     fun identifySong(context: Context) {
         val ok = start(context, Intent("com.google.android.googlequicksearchbox.MUSIC_SEARCH")) ||
             context.packageManager.getLaunchIntentForPackage("com.shazam.android")?.let { start(context, it) } == true
-        if (!ok) toast(context, "Install the Google app or Shazam to identify songs")
+        if (!ok) toast(context, if (Gms.available(context)) "Install the Google app or Shazam to identify songs" else "Install Shazam to identify songs")
     }
 
     fun openWallpaperPicker(context: Context) {
@@ -207,10 +238,19 @@ object SystemActions {
     /** This app's Google Play page (the Play Store app, or the website when it's missing). */
     fun openStoreListing(context: Context) {
         val id = context.packageName
-        val market = Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$id")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        if (runCatching { context.startActivity(market) }.isFailure) {
+        val market = Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$id")).setPackage(Gms.PLAY_STORE)
+        val ok = (Gms.playStore(context) && start(context, market)) ||
             start(context, Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=$id")))
-        }
+        if (!ok) toast(context, "No browser found")
+    }
+
+    /** Directions to a typed place: Google Maps, any maps app (geo:), then Google Maps on the web. */
+    fun directions(context: Context, place: String) {
+        val q = Uri.encode(place)
+        val ok = start(context, Intent(Intent.ACTION_VIEW, Uri.parse("google.navigation:q=$q"))) ||
+            start(context, Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=$q"))) ||
+            start(context, Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/maps/dir/?api=1&destination=$q")))
+        if (!ok) toast(context, "No maps app found")
     }
 
     const val PRIVACY_URL = "https://github.com/siddhantmallah/Fluid-UI-launcher/blob/main/PRIVACY.md"

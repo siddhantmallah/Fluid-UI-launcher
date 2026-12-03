@@ -31,7 +31,11 @@ object KiteFonts {
         if (looked) return cached
         looked = true
         cached = runCatching {
+            // No Play services (Huawei, Fire, AOSP), Play services turned off, or a stand-in without the fonts
+            // provider: system fonts only, so nothing ever waits on or retries a download that can't happen.
+            if (!app.kite.launcher.system.Gms.available(context)) return@runCatching null
             val pm = context.packageManager
+            if (pm.resolveContentProvider(FONTS_AUTHORITY, 0) == null) return@runCatching null
             val sets = mutableListOf<List<ByteArray>>()
             val old = pm.getPackageInfo(GMS, PackageManager.GET_SIGNATURES).signatures
             if (!old.isNullOrEmpty()) sets += old.map { it.toByteArray() }
@@ -41,7 +45,7 @@ object KiteFonts {
                 info?.signingCertificateHistory?.forEach { sets += listOf(it.toByteArray()) }
             }
             if (sets.isEmpty()) null
-            else GoogleFont.Provider("com.google.android.gms.fonts", GMS, sets.distinctBy { set -> set.joinToString { it.contentHashCode().toString() } })
+            else GoogleFont.Provider(FONTS_AUTHORITY, GMS, sets.distinctBy { set -> set.joinToString { it.contentHashCode().toString() } })
         }.getOrNull()
         return cached
     }
@@ -63,6 +67,7 @@ object KiteFonts {
     }
 
     private const val GMS = "com.google.android.gms"
+    private const val FONTS_AUTHORITY = "com.google.android.gms.fonts"
 }
 
 @Composable

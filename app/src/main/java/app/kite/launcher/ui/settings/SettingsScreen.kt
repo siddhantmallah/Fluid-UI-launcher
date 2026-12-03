@@ -1,5 +1,6 @@
 package app.kite.launcher.ui.settings
 
+import app.kite.launcher.ui.adaptive.readableWidth
 import androidx.compose.ui.draw.clip
 import app.kite.launcher.system.AppLock
 import app.kite.launcher.data.ProfileKind
@@ -327,7 +328,8 @@ fun SettingsScreen(settings: Settings, onBack: () -> Unit) {
             confirmButton = {
                 androidx.compose.material3.TextButton(onClick = {
                     showIconPacks = false
-                    SystemActions.start(context, android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("market://search?q=icon%20pack&c=apps")))
+                    // Play Store app, or the Google Play website on phones without it.
+                    SystemActions.searchPlayStore(context, "icon pack")
                 }) { Text("Get icon packs") }
             },
             dismissButton = { androidx.compose.material3.TextButton(onClick = { showIconPacks = false }) { Text("Close") } },
@@ -361,7 +363,11 @@ fun SettingsScreen(settings: Settings, onBack: () -> Unit) {
         },
     ) { padding ->
         androidx.compose.runtime.CompositionLocalProvider(LocalSettingsQuery provides query) {
-        LazyColumn(contentPadding = PaddingValues(top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding() + 24.dp)) {
+        // Tablets and unfolded foldables: a centred, readable column (one side of a bent fold) instead of rows stretched edge to edge.
+        LazyColumn(
+            modifier = Modifier.readableWidth(),
+            contentPadding = PaddingValues(top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding() + 24.dp),
+        ) {
             item { SettingsSearchField(query) { query = it } }
             if (!isDefault && query.isBlank()) {
                 item {
@@ -375,7 +381,8 @@ fun SettingsScreen(settings: Settings, onBack: () -> Unit) {
                     is PlayUpdates.State.Available -> "Update available · tap to download"
                     is PlayUpdates.State.Downloading -> "Downloading update · ${u.percent}%"
                     PlayUpdates.State.Ready -> "Update downloaded · tap to restart"
-                    PlayUpdates.State.None -> "Fluid AI Launcher ${BuildConfig.VERSION_NAME} · updated by Google Play"
+                    PlayUpdates.State.None -> "Fluid AI Launcher ${BuildConfig.VERSION_NAME}" +
+                        (if (app.kite.launcher.system.Gms.playStore(context)) " · updated by Google Play" else "")
                 }
                 ClickRow("Updates", subtitle, Icons.Outlined.SystemUpdate) {
                     when (playUpdate) {
@@ -565,12 +572,15 @@ fun SettingsScreen(settings: Settings, onBack: () -> Unit) {
 
             item { SectionHeader("Home screen") }
             item {
-                ChoiceRow("Grid columns", Icons.Outlined.ViewModule, listOf(3, 4, 5, 6), settings.homeColumns, { it.toString() }) {
+                // Tablets have room for a bigger grid.
+                val big = androidx.compose.ui.platform.LocalConfiguration.current.smallestScreenWidthDp >= 600
+                ChoiceRow("Grid columns", Icons.Outlined.ViewModule, if (big) (3..8).toList() else listOf(3, 4, 5, 6), settings.homeColumns, { it.toString() }) {
                     put(Keys.homeColumns, it)
                 }
             }
             item {
-                ChoiceRow("Grid rows", Icons.Outlined.TableRows, listOf(4, 5, 6, 7), settings.homeRows, { it.toString() }) {
+                val big = androidx.compose.ui.platform.LocalConfiguration.current.smallestScreenWidthDp >= 600
+                ChoiceRow("Grid rows", Icons.Outlined.TableRows, if (big) (4..8).toList() else listOf(4, 5, 6, 7), settings.homeRows, { it.toString() }) {
                     put(Keys.homeRows, it)
                 }
             }

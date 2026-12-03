@@ -56,6 +56,7 @@ fun WhatsNewSheet(entries: List<WhatsNew.ChangelogEntry>, onDismiss: () -> Unit,
 private fun GlassDialog(onDismiss: () -> Unit, content: @Composable () -> Unit) {
     val cs = MaterialTheme.colorScheme
     Dialog(onDismissRequest = onDismiss) {
+        app.kite.launcher.ui.adaptive.KeepOffFold()
         Column(
             Modifier
                 .fillMaxWidth()

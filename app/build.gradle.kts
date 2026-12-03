@@ -97,6 +97,8 @@ dependencies {
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.androidx.datastore.preferences)
+    // Foldables: where the hinge is and how the device is held, so nothing sits across the fold.
+    implementation(libs.androidx.window)
     implementation(libs.kotlinx.coroutines.android)
     // On-device Gemini Nano (via Android AICore) for Fluid AI. Optional at runtime: Kite falls back to rules.
     implementation(libs.mlkit.genai.prompt)

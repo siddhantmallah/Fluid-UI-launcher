@@ -10,6 +10,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import app.kite.launcher.ui.adaptive.readableWidth
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -132,7 +136,8 @@ fun AddressPicker(
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
             val place = picked
             if (place == null) {
-                Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
+                // Tablets: a readable column in the middle; a bent foldable: one side of the fold.
+                Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding().readableWidth()) {
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)) {
                         IconButton(onClick = onDismiss) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back") }
                         Text(title, style = MaterialTheme.typography.titleLarge)
@@ -193,6 +198,21 @@ fun AddressPicker(
                                     modifier = Modifier.padding(24.dp),
                                 )
                             }
+                            // Offline, or no geocoder (many phones without Google): keep what was typed and pin it
+                            // on the map by hand, starting from where you are (or the saved place).
+                            val anchor = near?.let { it.latitude to it.longitude } ?: current?.let { it.lat to it.lng }
+                            if (anchor != null && query.isNotBlank()) {
+                                item {
+                                    val typed = PlaceHit(query.trim(), "", anchor.first, anchor.second)
+                                    PlaceRow(typed, verified = false) { picked = typed }
+                                    Text(
+                                        "Use what you typed, then drag the map to the right spot.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp),
+                                    )
+                                }
+                            }
                         }
                         if (onClear != null && (current != null || currentLabel.isNotBlank())) {
                             item {
@@ -202,8 +222,10 @@ fun AddressPicker(
                             }
                         }
                     }
+                    val phoneLookup = remember { Places.phoneLookupAvailable() }
                     Text(
-                        "Search © OpenStreetMap contributors (Photon) and your phone's geocoder",
+                        if (phoneLookup) "Search © OpenStreetMap contributors (Photon) and your phone's geocoder"
+                        else "Search © OpenStreetMap contributors (Photon) · Address lookup isn't available on this phone",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
@@ -257,8 +279,16 @@ private fun ConfirmPlace(start: PlaceHit, title: String, onBack: () -> Unit, onS
     var hit by remember { mutableStateOf(start) }
     var looking by remember { mutableStateOf(false) }
     var moves by remember { mutableIntStateOf(0) }
-    Column(Modifier.fillMaxSize()) {
-        Box(Modifier.weight(1f).fillMaxWidth()) {
+    // Phones: map above, details below. Sideways or big screens: map beside the details. A foldable folded
+    // like a book has the map on one side of the fold and the details on the other; like a laptop, the map
+    // on the upper half and the details on the lower half.
+    val window = app.kite.launcher.ui.adaptive.LocalWindowLayout.current
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val book = window.bookFold
+    val table = window.tabletop
+    val beside = book != null || (table == null && (window.compactHeight || (window.wide && window.landscape)))
+    val map: @Composable (Modifier) -> Unit = { m ->
+        Box(m) {
             PinMap(start.lat, start.lng, Modifier.fillMaxSize()) { lat, lng ->
                 val moved = FloatArray(1).also { Location.distanceBetween(start.lat, start.lng, lat, lng, it) }[0]
                 hit = hit.copy(lat = lat, lng = lng)
@@ -290,8 +320,9 @@ private fun ConfirmPlace(start: PlaceHit, title: String, onBack: () -> Unit, onS
                     .padding(horizontal = 6.dp, vertical = 2.dp),
             )
         }
-        HorizontalDivider()
-        Column(Modifier.navigationBarsPadding().padding(20.dp)) {
+    }
+    val details: @Composable (Modifier) -> Unit = { m ->
+        Column(m.navigationBarsPadding().padding(20.dp)) {
             Text("Is this your ${title.lowercase().removeSuffix(" address")}?", style = MaterialTheme.typography.titleMedium)
             Spacer(Modifier.height(10.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -314,6 +345,28 @@ private fun ConfirmPlace(start: PlaceHit, title: String, onBack: () -> Unit, onS
             Button(onClick = { onSave(hit) }, modifier = Modifier.fillMaxWidth().height(52.dp)) {
                 Text("Save ${title.lowercase().removeSuffix(" address")}")
             }
+        }
+    }
+    when {
+        book != null -> Row(Modifier.fillMaxSize()) {
+            map(Modifier.fillMaxHeight().width(with(density) { book.left.toDp() }))
+            androidx.compose.foundation.layout.Spacer(Modifier.width(with(density) { (book.right - book.left).toDp() } + 16.dp))
+            details(Modifier.weight(1f).statusBarsPadding().verticalScroll(rememberScrollState()))
+        }
+        beside -> Row(Modifier.fillMaxSize()) {
+            map(Modifier.weight(1f).fillMaxHeight())
+            androidx.compose.material3.VerticalDivider()
+            details(Modifier.width(380.dp).fillMaxHeight().statusBarsPadding().verticalScroll(rememberScrollState()))
+        }
+        table != null -> Column(Modifier.fillMaxSize()) {
+            map(Modifier.fillMaxWidth().height(with(density) { table.top.toDp() }))
+            androidx.compose.foundation.layout.Spacer(Modifier.height(with(density) { (table.bottom - table.top).toDp() } + 8.dp))
+            details(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()))
+        }
+        else -> Column(Modifier.fillMaxSize()) {
+            map(Modifier.weight(1f).fillMaxWidth())
+            HorizontalDivider()
+            details(Modifier.readableWidth())
         }
     }
 }

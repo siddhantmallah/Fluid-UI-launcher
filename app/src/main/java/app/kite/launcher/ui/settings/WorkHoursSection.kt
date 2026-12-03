@@ -13,7 +13,7 @@ import androidx.compose.material.icons.outlined.CenterFocusStrong
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.WorkHistory
 import androidx.compose.material.icons.outlined.WorkOff
-import androidx.compose.material3.AlertDialog
+import app.kite.launcher.ui.fluid.FluidAlertDialog as AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.TextButton

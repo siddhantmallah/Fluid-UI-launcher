@@ -47,7 +47,9 @@ fun QuietHome(workspace: List<PlacedItem>, dock: List<DockSlot>, actions: HomeAc
     val date = remember(now) { SimpleDateFormat("EEEE, d MMMM", Locale.getDefault()).format(Date(now)) }
 
     // Your dock apps first, then the apps on your first home page — at most eight.
-    val picks: List<Pair<AppItem, () -> Unit>> = remember(workspace, dock) {
+    // A phone on its side has room for fewer names under the clock.
+    val room = if (app.kite.launcher.ui.adaptive.LocalWindowLayout.current.compactHeight) 4 else 8
+    val picks: List<Pair<AppItem, () -> Unit>> = remember(workspace, dock, room) {
         val fromDock = dock.mapIndexedNotNull { i, slot ->
             val app = slot.app?.takeIf { !slot.suggested } ?: return@mapIndexedNotNull null
             app to { actions.dockMenu(i, app, false) }
@@ -56,7 +58,7 @@ fun QuietHome(workspace: List<PlacedItem>, dock: List<DockSlot>, actions: HomeAc
             .filter { it.app != null && it.item.page == 0 }
             .sortedWith(compareBy({ it.item.y }, { it.item.x }))
             .map { placed -> placed.app!! to { actions.appMenu(placed.app, placed.item) } }
-        (fromDock + fromHome).distinctBy { it.first.key }.take(8)
+        (fromDock + fromHome).distinctBy { it.first.key }.take(room)
     }
     val fg = LocalContentColor.current
 

@@ -6,6 +6,7 @@ import android.os.SystemClock
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.IntentSenderRequest
 import app.kite.launcher.BuildConfig
+import app.kite.launcher.system.Gms
 import com.google.android.play.core.appupdate.AppUpdateInfo
 import com.google.android.play.core.appupdate.AppUpdateManager
 import com.google.android.play.core.appupdate.AppUpdateManagerFactory
@@ -58,45 +59,62 @@ object PlayUpdates {
 
     private val fake get() = manager as? FakeAppUpdateManager
 
-    private fun manager(context: Context): AppUpdateManager = manager ?: run {
+    /** Null when Play's update service can't be reached (no Play Store or Play services, or they're turned off). */
+    private fun manager(context: Context): AppUpdateManager? = manager ?: try {
         val app = context.applicationContext
         val m = if (BuildConfig.DEBUG) {
             FakeAppUpdateManager(app).apply { setUpdateAvailable(BuildConfig.VERSION_CODE + 1, AppUpdateType.FLEXIBLE) }
         } else {
             AppUpdateManagerFactory.create(app)
         }
-        m.registerListener(listener)
+        runCatching { m.registerListener(listener) }
         manager = m
         m
+    } catch (t: Throwable) {
+        android.util.Log.w("PlayUpdates", "In-app updates unavailable", t)
+        null
     }
 
-    /** Only builds Google Play installed can be updated by Play. */
+    /** Only builds Google Play installed can be updated by Play — and only while the Play Store is there and on. */
     private fun fromPlay(context: Context): Boolean {
         if (BuildConfig.DEBUG) return true
         val installer = runCatching {
             if (Build.VERSION.SDK_INT >= 30) context.packageManager.getInstallSourceInfo(context.packageName).installingPackageName
             else @Suppress("DEPRECATION") context.packageManager.getInstallerPackageName(context.packageName)
         }.getOrNull()
-        return installer == "com.android.vending"
+        return installer == Gms.PLAY_STORE && Gms.playStore(context)
     }
 
     /** Ask Play what's waiting. Cheap, but at most every 30 minutes unless [force]d. */
     fun check(context: Context, force: Boolean = false) {
-        if (!fromPlay(context)) return
+        if (!fromPlay(context)) {
+            _state.value = State.None
+            return
+        }
         val now = SystemClock.elapsedRealtime()
         if (!force && lastCheck != 0L && now - lastCheck < 30 * 60_000L) return
         lastCheck = now
         runCatching {
-            manager(context).appUpdateInfo.addOnSuccessListener { i ->
-                info = i
-                _state.value = when {
-                    i.installStatus() == InstallStatus.DOWNLOADED -> State.Ready
-                    i.installStatus() == InstallStatus.DOWNLOADING -> State.Downloading(0)
-                    i.updateAvailability() == UpdateAvailability.UPDATE_AVAILABLE && i.isUpdateTypeAllowed(AppUpdateType.FLEXIBLE) ->
-                        State.Available(i.availableVersionCode())
-                    else -> State.None
+            val m = manager(context) ?: return
+            m.appUpdateInfo
+                .addOnSuccessListener { i ->
+                    runCatching {
+                        info = i
+                        _state.value = when {
+                            i.installStatus() == InstallStatus.DOWNLOADED -> State.Ready
+                            i.installStatus() == InstallStatus.DOWNLOADING -> State.Downloading(0)
+                            i.updateAvailability() == UpdateAvailability.UPDATE_AVAILABLE && i.isUpdateTypeAllowed(AppUpdateType.FLEXIBLE) ->
+                                State.Available(i.availableVersionCode())
+                            else -> State.None
+                        }
+                    }
                 }
-            }
+                // Play missing, disabled, signed out or offline: just no update prompt.
+                .addOnFailureListener { e ->
+                    android.util.Log.w("PlayUpdates", "Update check failed", e)
+                    info = null
+                    _state.value = State.None
+                }
         }
     }
 
@@ -106,15 +124,16 @@ object PlayUpdates {
         val i = info ?: return false
         val started = runCatching { m.startUpdateFlowForResult(i, launcher, AppUpdateOptions.newBuilder(AppUpdateType.FLEXIBLE).build()) }
             .getOrDefault(false)
-        fake?.let { if (started) it.userAcceptsUpdate() ; if (started) it.downloadStarts() }
+        if (started) fake?.let { runCatching { it.userAcceptsUpdate(); it.downloadStarts() } }
         return started
     }
 
     /** Installs the downloaded update; the launcher restarts into the new version. */
     fun restart() {
         val m = manager ?: return
-        m.completeUpdate()
-        fake?.installCompletes()
+        runCatching { m.completeUpdate().addOnFailureListener { _state.value = State.None } }
+            .onFailure { _state.value = State.None }
+        fake?.let { runCatching { it.installCompletes() } }
     }
 
     // Debug only: walk the fake download along so the chip shows progress, then "Restart to update".

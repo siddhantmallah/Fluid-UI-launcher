@@ -41,6 +41,10 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
+import app.kite.launcher.ui.adaptive.readableWidth
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.union
@@ -482,10 +486,35 @@ fun SetupWizard(
                     ) { Text("Skip") }
                 }
 
-                BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+                var areaOrigin by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
+                BoxWithConstraints(
+                    Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .onGloballyPositioned { areaOrigin = it.positionInWindow() },
+                ) {
                     val availPx = constraints.maxHeight.toFloat()
-                    val pageWidthPx = constraints.maxWidth.toFloat()
+                    val fullWidthPx = constraints.maxWidth.toFloat()
                     val landscape = maxWidth > maxHeight * 1.2f
+                    // Big and sideways screens (tablets, phones on their side, unfolded foldables): the hero sits beside
+                    // the sheet instead of above it. Folded like a book, the fold is the line between them; half-folded
+                    // like a laptop, the hero takes the upper half and the sheet the lower half.
+                    val window = app.kite.launcher.ui.adaptive.LocalWindowLayout.current
+                    val fold = window.bookFold?.takeIf { it.left > areaOrigin.x && it.right < areaOrigin.x + fullWidthPx }
+                    val table = window.tabletop?.takeIf { it.top > areaOrigin.y && it.bottom < areaOrigin.y + availPx }
+                    val sideBySide = fold != null || (table == null && window.wide && maxWidth > maxHeight * 1.1f)
+                    val gapPx = with(density) { 12.dp.toPx() }
+                    val heroWidthPx = when {
+                        fold != null -> fold.left - areaOrigin.x
+                        sideBySide -> fullWidthPx * 0.45f
+                        else -> fullWidthPx
+                    }
+                    val sheetStartPx = when {
+                        fold != null -> fold.right - areaOrigin.x + gapPx
+                        sideBySide -> heroWidthPx
+                        else -> 0f
+                    }
+                    val pageWidthPx = fullWidthPx - sheetStartPx
                     val imeOpen = WindowInsets.isImeVisible
                     val imeCollapse by animateFloatAsState(if (imeOpen) 1f else 0f, tween(220), label = "ime")
                     fun frac(page: Int): Float {
@@ -493,12 +522,18 @@ fun SetupWizard(
                         if (page == Step.Apps.ordinal) f *= 1f - imeCollapse
                         return f
                     }
-                    val heroPx: () -> Int = {
+                    val heroPx: () -> Int = if (sideBySide) {
+                        { (availPx * 0.9f).roundToInt() }
+                    } else if (table != null) {
+                        { (table.top - areaOrigin.y - gapPx).roundToInt().coerceAtLeast(0) }
+                    } else {
+                        {
                         val pos = position().coerceIn(0f, Step.entries.lastIndex.toFloat())
                         val i = pos.toInt()
                         val j = (i + 1).coerceAtMost(Step.entries.lastIndex)
                         val t = pos - i
                         ((frac(i) + (frac(j) - frac(i)) * t) * availPx).roundToInt()
+                        }
                     }
                     val navBottom = with(density) { WindowInsets.navigationBars.getBottom(this).toDp() }
                     val bottomSpace = if (imeOpen) 16.dp else 100.dp + navBottom
@@ -506,11 +541,18 @@ fun SetupWizard(
                     HeroLayer(
                         position = position,
                         heroPx = heroPx,
-                        pageWidthPx = pageWidthPx,
+                        pageWidthPx = heroWidthPx,
                         settledStep = settledStep,
                         home = mini,
                         permissions = permissions,
                         leave = { leave.value },
+                        modifier = if (sideBySide) {
+                            Modifier
+                                .width(with(density) { heroWidthPx.toDp() })
+                                .offset(y = with(density) { (availPx * 0.05f).toDp() })
+                        } else {
+                            Modifier
+                        },
                     )
 
                     HorizontalPager(
@@ -518,14 +560,23 @@ fun SetupWizard(
                         key = { it },
                         userScrollEnabled = !finished,
                         flingBehavior = PagerDefaults.flingBehavior(pager, snapAnimationSpec = spring(dampingRatio = 0.86f, stiffness = 260f)),
-                        modifier = Modifier.fillMaxSize().graphicsLayer {
-                            val l = leave.value
-                            translationY = l * 160.dp.toPx()
-                            alpha = 1f - l
-                        },
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(start = with(density) { sheetStartPx.toDp() })
+                            .graphicsLayer {
+                                val l = leave.value
+                                translationY = l * 160.dp.toPx()
+                                alpha = 1f - l
+                            },
                     ) { page ->
+                      // A tall tablet keeps the sheet to a readable width instead of stretching it edge to edge.
+                      Box(Modifier.fillMaxSize().then(if (sideBySide || fold != null) Modifier else Modifier.readableWidth())) {
                         val g = SheetGeometry(
-                            top = with(density) { (frac(page) * availPx).toDp() },
+                            top = when {
+                                sideBySide -> 8.dp
+                                table != null -> with(density) { (table.bottom - areaOrigin.y + gapPx).toDp() }
+                                else -> with(density) { (frac(page) * availPx).toDp() }
+                            },
                             offset = { page - position() },
                             pageWidthPx = pageWidthPx,
                             bottomSpace = bottomSpace,
@@ -629,6 +680,7 @@ fun SetupWizard(
                                 ),
                             )
                         }
+                      }
                     }
 
                     // ---- Bottom bar: Back (round) and a big Next pill, over a soft fade of the sheet ----
@@ -636,12 +688,15 @@ fun SetupWizard(
                         visible = !imeOpen,
                         enter = fadeIn() + slideInVertically { it / 2 },
                         exit = fadeOut() + slideOutVertically { it / 2 },
-                        modifier = Modifier.align(Alignment.BottomCenter),
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(start = with(density) { sheetStartPx.toDp() }),
                     ) {
                         val fade = sheetColor()
                         Box(
                             Modifier
                                 .fillMaxWidth()
+                                .then(if (sideBySide || fold != null) Modifier else Modifier.readableWidth())
                                 .background(Brush.verticalGradient(listOf(Color.Transparent, fade, fade), startY = 0f))
                                 .graphicsLayer { alpha = 1f - leave.value },
                         ) {

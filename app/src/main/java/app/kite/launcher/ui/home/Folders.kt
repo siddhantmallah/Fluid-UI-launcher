@@ -324,16 +324,32 @@ fun FolderPopup(
     BoxWithConstraints(Modifier.fillMaxSize().graphicsLayer { alpha = shown }) {
         val screenW = with(density) { maxWidth.toPx() }
         val screenH = with(density) { maxHeight.toPx() }
-        val width = minOf(maxWidth - 32.dp, 380.dp)
+        // Foldables: the panel opens on the side of the fold its icon is on (book), or in the half it's in
+        // (tabletop), so it never lies across the fold.
+        val window = app.kite.launcher.ui.adaptive.LocalWindowLayout.current
+        val book = window.bookFold
+        val table = window.tabletop
+        val margin = with(density) { 16.dp.toPx() }
+        val startSide = book != null && (origin?.center?.x ?: 0f) < book.centerX
+        val paneL = if (book == null || startSide) 0f else book.right
+        val paneR = if (book == null) screenW else if (startSide) book.left else screenW
+        val lowerHalf = table != null && (origin?.center?.y ?: 0f) > table.centerY
+        val bandT = if (table == null || !lowerHalf) 0f else table.bottom
+        val bandB = if (table == null) screenH else if (lowerHalf) screenH else table.top
+        val paneW = with(density) { (paneR - paneL).toDp() }
+        val bandH = with(density) { (bandB - bandT).toDp() }
+        val width = minOf(paneW - 32.dp, 380.dp)
         val rowsCount = max(1, ceil(apps.size / columns.toFloat()).toInt())
         val gridH = (iconSize + 44.dp) * rowsCount
         val extra = (if (subtitle != null) 22.dp else 0.dp) + (if (onAddApps != null) 56.dp else 0.dp) + (if (footer != null) 48.dp else 0.dp)
-        val height = minOf(76.dp + gridH + extra + 20.dp, maxHeight * 0.78f)
+        val height = minOf(76.dp + gridH + extra + 20.dp, if (table != null) bandH - 32.dp else maxHeight * 0.78f)
         val wPx = with(density) { width.toPx() }
         val hPx = with(density) { height.toPx() }
-        val left = (screenW - wPx) / 2
-        val top = if (origin != null) (origin.center.y - hPx / 2).coerceIn(with(density) { 56.dp.toPx() }, screenH - hPx - with(density) { 24.dp.toPx() })
-        else (screenH - hPx) / 2
+        val left = (paneL + paneR - wPx) / 2
+        val topMin = maxOf(bandT + margin, if (table == null || lowerHalf) with(density) { 56.dp.toPx() } else with(density) { 40.dp.toPx() })
+        val topMax = (bandB - hPx - if (table != null) margin else with(density) { 24.dp.toPx() }).coerceAtLeast(topMin)
+        val top = if (origin != null) (origin.center.y - hPx / 2).coerceIn(topMin, topMax)
+        else ((bandT + bandB - hPx) / 2).coerceIn(topMin, topMax)
         val final = Rect(left, top, left + wPx, top + hPx)
 
         // Dim + tap outside to close.

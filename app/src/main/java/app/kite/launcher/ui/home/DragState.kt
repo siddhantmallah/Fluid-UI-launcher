@@ -71,8 +71,45 @@ class HomeGeometry {
     var dockSlots by mutableIntStateOf(4)
     var currentPage by mutableIntStateOf(0)
 
-    val cellWidth: Float get() = if (cols > 0) workspace.width / cols else 0f
+    /** Width of one page (px). Less than the workspace when an unfolded foldable shows two pages side by side. */
+    var pageWidth by mutableStateOf(0f)
+
+    /** Left edge (root px) of each laid-out page, kept up to date as pages scroll; plain map, read while dragging. */
+    val pageLefts = HashMap<Int, Float>()
+
+    /** Each dock slot's bounds (root px): the dock can be a row, a column (phone on its side) or split around a fold. */
+    val dockSlotRects = HashMap<Int, Rect>()
+
+    val cellWidth: Float get() = if (cols > 0) (if (pageWidth > 0f) pageWidth else workspace.width) / cols else 0f
     val cellHeight: Float get() = if (rows > 0) workspace.height / rows else 0f
+
+    /** Left edge (root px) of [page]: where it sits now, or the workspace's edge when it isn't laid out. */
+    fun pageLeft(page: Int): Float = pageLefts[page] ?: workspace.left
+
+    /** The page under [x]: with two pages showing, the one on that side of the fold (the nearer one in the gap). */
+    fun pageAt(x: Float): Int {
+        val w = if (pageWidth > 0f) pageWidth else workspace.width
+        val shown = pageLefts.filter { (_, left) -> left + w > workspace.left + 1f && left < workspace.right - 1f }
+        if (shown.isEmpty()) return currentPage
+        shown.entries.firstOrNull { (_, left) -> x >= left && x < left + w }?.let { return it.key }
+        return shown.minBy { (_, left) -> minOf(kotlin.math.abs(x - left), kotlin.math.abs(x - left - w)) }.key
+    }
+
+    /** The dock slot under [pos] (or the nearest one), for a finger already over the dock. */
+    fun dockSlotAt(pos: Offset): Int {
+        val rects = dockSlotRects.filterKeys { it < dockSlots }
+        if (rects.isEmpty()) {
+            return floor((pos.x - dock.left) / (dock.width / dockSlots.coerceAtLeast(1))).toInt().coerceIn(0, (dockSlots - 1).coerceAtLeast(0))
+        }
+        rects.entries.firstOrNull { it.value.contains(pos) }?.let { return it.key }
+        return rects.minBy { (it.value.center - pos).getDistanceSquared() }.key
+    }
+
+    /** Centre (root px) of dock slot [slot]. */
+    fun dockSlotCenter(slot: Int): Offset = dockSlotRects[slot]?.center ?: run {
+        val slotW = dock.width / dockSlots.coerceAtLeast(1)
+        Offset(dock.left + slotW * (slot + 0.5f), dock.center.y)
+    }
 }
 
 @Stable
@@ -128,24 +165,25 @@ class DragState {
         if (g.removeZone.contains(pos)) return DropTarget.Remove
         if (g.uninstallZone.contains(pos)) return DropTarget.Uninstall
         if ((p.isApp || p.isFolder) && g.dock.contains(pos) && g.dockSlots > 0) {
-            val slot = floor((pos.x - g.dock.left) / (g.dock.width / g.dockSlots)).toInt().coerceIn(0, g.dockSlots - 1)
-            return DropTarget.Dock(slot)
+            return DropTarget.Dock(g.dockSlotAt(pos))
         }
         if (g.workspace.contains(pos) && g.cellWidth > 0f && g.cellHeight > 0f) {
             val w = p.spanW.coerceIn(1, g.cols)
             val h = p.spanH.coerceIn(1, g.rows)
+            val page = g.pageAt(pos.x)
+            val left = g.pageLeft(page)
             return if (w == 1 && h == 1) {
                 DropTarget.Cell(
-                    floor((pos.x - g.workspace.left) / g.cellWidth).toInt().coerceIn(0, g.cols - 1),
+                    floor((pos.x - left) / g.cellWidth).toInt().coerceIn(0, g.cols - 1),
                     floor((pos.y - g.workspace.top) / g.cellHeight).toInt().coerceIn(0, g.rows - 1),
-                    g.currentPage,
+                    page,
                 )
             } else {
                 val topLeft = pos - grab
                 DropTarget.Cell(
-                    ((topLeft.x - g.workspace.left) / g.cellWidth).roundToInt().coerceIn(0, g.cols - w),
+                    ((topLeft.x - left) / g.cellWidth).roundToInt().coerceIn(0, g.cols - w),
                     ((topLeft.y - g.workspace.top) / g.cellHeight).roundToInt().coerceIn(0, g.rows - h),
-                    g.currentPage,
+                    page,
                 )
             }
         }
@@ -194,7 +232,7 @@ fun DragState.readHover(g: HomeGeometry, items: List<HomeItem>, iconCenterLift: 
         val occupant = pageItems.firstOrNull { it.overlaps(cell.x, cell.y, 1, 1) }
         if (occupant != null && (occupant.type == ItemType.App || occupant.type == ItemType.Folder)) {
             val center = Offset(
-                g.workspace.left + g.cellWidth * (cell.x + 0.5f),
+                g.pageLeft(cell.page) + g.cellWidth * (cell.x + 0.5f),
                 g.workspace.top + g.cellHeight * (cell.y + 0.5f) - iconCenterLift,
             )
             val radius = minOf(g.cellWidth, g.cellHeight) * 0.36f

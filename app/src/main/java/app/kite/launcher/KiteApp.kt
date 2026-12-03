@@ -25,6 +25,8 @@ class KiteApp : Application() {
         // First: swaps in a pending restore before anything opens DataStore or SharedPreferences.
         app.kite.launcher.backup.Backup.onAppStart(this)
         app.kite.launcher.system.AppLock.start(this, prefs)
+        // Phones without Google Play services: on-device AI stays off (rule-based) without ever calling AICore.
+        app.kite.launcher.ai.KiteAI.attach(this)
         // The accessibility helper reads the volume panel style from here.
         kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main.immediate).launch {
             prefs.settings.map { it.volumeStyle }.distinctUntilChanged().collect { app.kite.launcher.system.VolumePanel.style = it }

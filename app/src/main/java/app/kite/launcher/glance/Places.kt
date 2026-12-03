@@ -3,24 +3,20 @@ package app.kite.launcher.glance
 import android.content.Context
 import android.graphics.BitmapFactory
 import android.location.Address
-import android.location.Geocoder
 import android.location.Location
 import android.net.Uri
-import android.os.Build
 import android.util.LruCache
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import app.kite.launcher.system.SafeGeocoder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Locale
-import kotlin.coroutines.resume
 
 /** One search result: a real place with exact coordinates. */
 data class PlaceHit(val title: String, val detail: String, val lat: Double, val lng: Double) {
@@ -83,43 +79,14 @@ object Places {
         }
     }.getOrDefault(emptyList())
 
-    private suspend fun geocoder(context: Context, q: String): List<PlaceHit> {
-        if (!Geocoder.isPresent()) return emptyList()
-        val g = Geocoder(context)
-        val found: List<Address> = if (Build.VERSION.SDK_INT >= 33) {
-            withTimeoutOrNull(6_000) {
-                suspendCancellableCoroutine { cont ->
-                    g.getFromLocationName(q, 5, object : Geocoder.GeocodeListener {
-                        override fun onGeocode(addresses: MutableList<Address>) { if (cont.isActive) cont.resume(addresses) }
-                        override fun onError(errorMessage: String?) { if (cont.isActive) cont.resume(emptyList()) }
-                    })
-                }
-            } ?: emptyList()
-        } else {
-            @Suppress("DEPRECATION")
-            runCatching { g.getFromLocationName(q, 5) }.getOrNull().orEmpty()
-        }
-        return found.mapNotNull { it.toHit() }
-    }
+    /** The phone's geocoder is missing on many phones without Google services; OpenStreetMap still answers there. */
+    fun phoneLookupAvailable(): Boolean = SafeGeocoder.available()
 
-    private suspend fun reverseGeocoder(context: Context, lat: Double, lng: Double): PlaceHit? {
-        if (!Geocoder.isPresent()) return null
-        val g = Geocoder(context)
-        val found: Address? = if (Build.VERSION.SDK_INT >= 33) {
-            withTimeoutOrNull(6_000) {
-                suspendCancellableCoroutine { cont ->
-                    g.getFromLocation(lat, lng, 1, object : Geocoder.GeocodeListener {
-                        override fun onGeocode(addresses: MutableList<Address>) { if (cont.isActive) cont.resume(addresses.firstOrNull()) }
-                        override fun onError(errorMessage: String?) { if (cont.isActive) cont.resume(null) }
-                    })
-                }
-            }
-        } else {
-            @Suppress("DEPRECATION")
-            runCatching { g.getFromLocation(lat, lng, 1)?.firstOrNull() }.getOrNull()
-        }
-        return found?.toHit()
-    }
+    private suspend fun geocoder(context: Context, q: String): List<PlaceHit> =
+        SafeGeocoder.byName(context, q, max = 5).mapNotNull { runCatching { it.toHit() }.getOrNull() }
+
+    private suspend fun reverseGeocoder(context: Context, lat: Double, lng: Double): PlaceHit? =
+        SafeGeocoder.byPoint(context, lat, lng)?.let { runCatching { it.toHit() }.getOrNull() }
 
     private fun Address.toHit(): PlaceHit? {
         if (!hasLatitude() || !hasLongitude()) return null

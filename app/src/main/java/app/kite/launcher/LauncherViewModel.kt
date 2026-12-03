@@ -202,6 +202,11 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         val data = prefs.userData.first()
         if (data.homeSeeded) return
         val list = repo.apps.first { it.isNotEmpty() }
+        // A fresh home gets the grid that suits this screen (phone, wide phone, foldable or tablet), unless one was picked.
+        val grid = app.kite.launcher.ui.adaptive.DeviceGrid.defaults(getApplication())
+        if (prefs.value(app.kite.launcher.data.Keys.homeColumns) == null) prefs.put(app.kite.launcher.data.Keys.homeColumns, grid.columns)
+        if (prefs.value(app.kite.launcher.data.Keys.homeRows) == null) prefs.put(app.kite.launcher.data.Keys.homeRows, grid.rows)
+        if (prefs.value(app.kite.launcher.data.Keys.drawerColumns) == null) prefs.put(app.kite.launcher.data.Keys.drawerColumns, grid.drawerColumns)
         val s = prefs.settings.first()
         val me = Process.myUserHandle()
         val defaults = fallbackPackages.value.mapNotNull { pkg -> list.firstOrNull { it.packageName == pkg && it.user == me }?.key }

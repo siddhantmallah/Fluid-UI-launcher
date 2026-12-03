@@ -5,6 +5,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -88,6 +89,10 @@ internal fun AnimeCover(onStart: () -> Unit, reduced: Boolean, modifier: Modifie
         kotlinx.coroutines.delay(1200); fontTick++
     }
     val scene = remember { CoverScene() }
+    // Keep "Tap to start" above the navigation bar or a tablet's taskbar.
+    scene.bottomInset = androidx.compose.foundation.layout.WindowInsets.navigationBars.getBottom(density).toFloat()
+    // Unfolded like a book: keep the pill off the fold, centred on the right-hand half.
+    scene.foldRight = app.kite.launcher.ui.adaptive.LocalWindowLayout.current.bookFold?.takeIf { it.separating || it.halfOpened }?.right?.toFloat() ?: 0f
     LaunchedEffect(reduced) {
         var base = clock.floatValue
         var origin = withFrameNanos { it }
@@ -174,6 +179,10 @@ private class CoverTexts(
 
 /** Everything on the cover. Plain fields and reused paths: drawing a frame allocates (almost) nothing. */
 private class CoverScene {
+    /** Height (px) of the navigation bar / taskbar along the bottom edge. */
+    var bottomInset = 0f
+    /** Right edge (px) of a vertical fold, or 0 when there is none. */
+    var foldRight = 0f
     private val painter = ChibiPainter()
     private val mika = ChibiPose().apply { buddy = Buddy.Mika; frame(); ChibiRig.restChains(this) }
     private val tetsu = ChibiPose().apply { buddy = Buddy.Tetsu; frame(); ChibiRig.restChains(this) }
@@ -527,7 +536,8 @@ private class CoverScene {
         if (pt > 0f) {
             val pulse = if (animate) 0.65f + 0.35f * (0.5f + 0.5f * sin((t - INTRO_END) * 4f)) else 1f
             val lw = tx.tap.size.width.toFloat()
-            val o = Offset(w / 2f - lw / 2f, h * 0.945f - tx.tap.size.height)
+            val cx = if (foldRight > 0f && foldRight < w - lw) (foldRight + w) / 2f else w / 2f
+            val o = Offset(cx - lw / 2f, minOf(h * 0.945f, h - bottomInset - 18f * dp) - tx.tap.size.height)
             val padX = 22f * dp
             val padY = 10f * dp
             drawRoundRect(

@@ -172,6 +172,7 @@ fun Workspace(
     val lumaMap by app.kite.launcher.data.WallpaperLuma.map.collectAsStateWithLifecycle()
     val window = androidx.compose.ui.platform.LocalWindowInfo.current.containerSize
     var origin by remember { mutableStateOf(Offset.Zero) }
+    var restLeft by remember { mutableFloatStateOf(0f) }
     val homePages = (items.maxOfOrNull { it.item.page } ?: 0) + 1
     val lightText = textColor.luminance() > 0.5f
     BoxWithConstraints(
@@ -180,9 +181,21 @@ fun Workspace(
             .onGloballyPositioned {
                 geometry.workspace = it.boundsInRoot()
                 if (origin != it.boundsInRoot().topLeft) origin = it.boundsInRoot().topLeft
+                // Where the grid sits when the home isn't zoomed (drawer/search scale it): the fold split uses this.
+                val b = it.boundsInRoot()
+                if (abs(b.width - it.size.width) < 1f && restLeft != b.left) restLeft = b.left
             },
     ) {
-        val cellW = maxWidth / cols
+        // Unfolded foldable held like a book: two pages side by side, one each side of the fold, so nothing
+        // on the home screen sits across it (like Pixel Fold). Everywhere else one page fills the width.
+        val windowLayout = app.kite.launcher.ui.adaptive.LocalWindowLayout.current
+        val areaPx = with(density) { maxWidth.toPx() }
+        val split = remember(windowLayout, restLeft, areaPx) {
+            windowLayout.splitAround(restLeft, areaPx, with(density) { 24.dp.toPx() })
+        }
+        val pageW = split?.let { with(density) { it.paneWidth.toDp() } } ?: maxWidth
+        SideEffect { geometry.pageWidth = split?.paneWidth ?: 0f }
+        val cellW = pageW / cols
         val cellH = maxHeight / rows
         val draggedId = (drag.payload as? DragPayload.FromWorkspace)?.item?.id
         val cellWpx = with(density) { cellW.toPx() }
@@ -225,8 +238,19 @@ fun Workspace(
             modifier = Modifier.fillMaxSize(),
             beyondViewportPageCount = 1,
             userScrollEnabled = !drag.active && resizingId == null,
+            pageSize = if (split != null) androidx.compose.foundation.pager.PageSize.Fixed(pageW) else androidx.compose.foundation.pager.PageSize.Fill,
+            pageSpacing = split?.let { with(density) { it.gap.toDp() } } ?: 0.dp,
+            contentPadding = split?.let {
+                with(density) {
+                    androidx.compose.foundation.layout.PaddingValues(
+                        start = it.start.toDp(),
+                        end = (areaPx - it.secondStart - it.paneWidth).coerceAtLeast(0f).toDp(),
+                    )
+                }
+            } ?: androidx.compose.foundation.layout.PaddingValues(0.dp),
         ) { page ->
-          Box(Modifier.fillMaxSize()) {
+          androidx.compose.runtime.DisposableEffect(page) { onDispose { geometry.pageLefts.remove(page) } }
+          Box(Modifier.fillMaxSize().onGloballyPositioned { geometry.pageLefts[page] = it.boundsInRoot().left }) {
             val pageItems = items.filter { it.item.page == page }
             // Live widgets (otter, system health) only animate and sample while their page is (partly) on screen.
             val pageShown by remember(page) {
@@ -330,7 +354,7 @@ fun Workspace(
             }
         }
 
-            if (page == pager.currentPage) DropPreview(drag, geometry, cellW, cellH, textColor, settings.iconSize.dp.dp)
+            if (drag.active) DropPreview(drag, geometry, page, cellW, cellH, textColor, settings.iconSize.dp.dp)
             vanishing.filter { it.page == page }.forEach { v ->
                 key(v.id) {
                     val burst = remember { androidx.compose.animation.core.Animatable(0f) }
@@ -402,9 +426,10 @@ fun DropletBurst(center: Offset, color: Color, progress: () -> Float, modifier: 
 }
 
 @Composable
-private fun DropPreview(drag: DragState, geometry: HomeGeometry, cellW: Dp, cellH: Dp, color: Color, iconSize: Dp) {
+private fun DropPreview(drag: DragState, geometry: HomeGeometry, page: Int, cellW: Dp, cellH: Dp, color: Color, iconSize: Dp) {
     val payload = drag.payload ?: return
     val target = drag.target(geometry) as? DropTarget.Cell ?: return
+    if (target.page != page) return
     val density = LocalDensity.current
     val w = payload.spanW.coerceIn(1, geometry.cols)
     val h = payload.spanH.coerceIn(1, geometry.rows)

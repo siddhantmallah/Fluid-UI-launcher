@@ -26,7 +26,11 @@ import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -108,8 +112,72 @@ fun HomeScreen(
                         ),
                 )
             }
+            val window = app.kite.launcher.ui.adaptive.LocalWindowLayout.current
+            val tabletop = window.tabletop
+            val bookFold = window.bookFold
+            val density = LocalDensity.current
             if (settings.quietMode) {
                 QuietHome(workspace, dock, actions, shadow)
+            } else if (tabletop != null) {
+                // Half-folded like a laptop: the grid stays on the upper half, dock and search bar on the lower half.
+                val statusTop = androidx.compose.foundation.layout.WindowInsets.statusBars.getTop(density)
+                val upper = with(density) { (tabletop.top - statusTop).coerceAtLeast(0f).toDp() } - 12.dp
+                val foldGap = with(density) { (tabletop.bottom - tabletop.top).toDp() } + 24.dp
+                Column(
+                    Modifier
+                        .fillMaxSize()
+                        .statusBarsPadding()
+                        .navigationBarsPadding(),
+                ) {
+                    Workspace(
+                        items = workspace,
+                        settings = settings,
+                        textColor = fg,
+                        shadow = shadow,
+                        geometry = geometry,
+                        drag = drag,
+                        resizingId = resizingId,
+                        actions = actions,
+                        pager = pager,
+                        modifier = Modifier
+                            .height(upper.coerceAtLeast(120.dp))
+                            .padding(horizontal = 8.dp),
+                    )
+                    Spacer(Modifier.height(foldGap))
+                    Column(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.Center) {
+                        PageIndicator(pager, fg)
+                        Dock(dock, settings, geometry, drag, actions)
+                        if (settings.showSearchBar) HomeSearchBar(settings, actions, wide = window.wide)
+                    }
+                }
+            } else if (window.compactHeight) {
+                // A phone on its side: the dock moves to a column at the side so the grid keeps its height. The
+                // search bar steps aside too (swipe down still opens search).
+                Row(
+                    Modifier
+                        .fillMaxSize()
+                        .statusBarsPadding()
+                        .navigationBarsPadding(),
+                ) {
+                    Column(Modifier.weight(1f).fillMaxSize()) {
+                        Workspace(
+                            items = workspace,
+                            settings = settings.copy(homeLabels = settings.homeLabels && window.heightDp >= 400f),
+                            textColor = fg,
+                            shadow = shadow,
+                            geometry = geometry,
+                            drag = drag,
+                            resizingId = resizingId,
+                            actions = actions,
+                            pager = pager,
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(horizontal = 8.dp),
+                        )
+                        PageIndicator(pager, fg)
+                    }
+                    Dock(dock, settings, geometry, drag, actions, vertical = true)
+                }
             } else Column(
                 Modifier
                     .fillMaxSize()
@@ -131,30 +199,12 @@ fun HomeScreen(
                         .padding(horizontal = 8.dp),
                 )
                 PageIndicator(pager, fg)
-                Dock(dock, settings, geometry, drag, actions)
+                // Unfolded like a book: the dock splits either side of the fold and the search bar keeps to one page.
+                val foldGap = bookFold?.let { with(density) { (it.right - it.left).toDp() } + 32.dp }
+                Dock(dock, settings, geometry, drag, actions, foldGap = foldGap)
                 if (settings.showSearchBar) {
-                    var barMenu by remember { mutableStateOf(false) }
-                    Box {
-                        PixelSearchBar(
-                            onSearch = actions::openSearch,
-                            onVoice = actions::voiceSearch,
-                            onLens = if (actions.hasLens) actions::lens else null,
-                            style = settings.searchBarStyle,
-                            onLongPress = { barMenu = true },
-                            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 12.dp),
-                        )
-                        if (barMenu) {
-                            SearchBarMenu(
-                                current = settings.searchBarStyle,
-                                onStyle = { actions.setSearchBarStyle(it) },
-                                onRemove = {
-                                    barMenu = false
-                                    actions.hideSearchBar()
-                                },
-                                onDismiss = { barMenu = false },
-                            )
-                        }
-                    }
+                    val endRoom = bookFold?.let { with(density) { window.widthDp.dp - it.left.toDp() } } ?: 0.dp
+                    HomeSearchBar(settings, actions, Modifier.padding(end = endRoom), wide = window.wide && bookFold == null)
                 } else {
                     Spacer(Modifier.height(12.dp))
                 }
@@ -163,61 +213,149 @@ fun HomeScreen(
     }
 }
 
-/** Pinned apps plus, in empty slots, apps you're likely to open next (outlined, like on Pixel). */
+/** The home search bar with its long-press style menu. On big screens it keeps to a comfortable width. */
 @Composable
-private fun Dock(slots: List<DockSlot>, settings: Settings, geometry: HomeGeometry, drag: DragState, actions: HomeActions) {
+private fun HomeSearchBar(settings: Settings, actions: HomeActions, modifier: Modifier = Modifier, wide: Boolean = false) {
+    var barMenu by remember { mutableStateOf(false) }
+    Box(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        PixelSearchBar(
+            onSearch = actions::openSearch,
+            onVoice = actions::voiceSearch,
+            onLens = if (actions.hasLens) actions::lens else null,
+            style = settings.searchBarStyle,
+            onLongPress = { barMenu = true },
+            modifier = Modifier
+                .then(if (wide) Modifier.widthIn(max = 640.dp) else Modifier)
+                .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 12.dp),
+        )
+        if (barMenu) {
+            SearchBarMenu(
+                current = settings.searchBarStyle,
+                onStyle = { actions.setSearchBarStyle(it) },
+                onRemove = {
+                    barMenu = false
+                    actions.hideSearchBar()
+                },
+                onDismiss = { barMenu = false },
+            )
+        }
+    }
+}
+
+/**
+ * Pinned apps plus, in empty slots, apps you're likely to open next (outlined, like on Pixel). A row under the
+ * grid; a column at the side on a phone held sideways ([vertical]); split in two around a book fold ([foldGap]).
+ */
+@Composable
+private fun Dock(
+    slots: List<DockSlot>,
+    settings: Settings,
+    geometry: HomeGeometry,
+    drag: DragState,
+    actions: HomeActions,
+    vertical: Boolean = false,
+    foldGap: Dp? = null,
+) {
     val iconSize = settings.iconSize.dp.dp
-    val draggedSlot = (drag.payload as? DragPayload.FromDock)?.slot
     SideEffect { geometry.dockSlots = slots.size }
     val liquid = LocalFluid.current && gooSupported && android.os.Build.VERSION.SDK_INT >= 31
-    Box {
-    // Liquid Glass: the dock sits on a glass platter.
-    if (app.kite.launcher.ui.fluid.LocalGlass.current.on) {
-        Box(
-            Modifier
-                .matchParentSize()
-                .padding(horizontal = 12.dp, vertical = 2.dp)
-                .liquidGlass(androidx.compose.foundation.shape.RoundedCornerShape(30.dp), fill = 0.2f, rim = 0.6f),
-        )
-    }
-    if (liquid) DockLiquid(drag, geometry, slots.size, iconSize, Modifier.matchParentSize())
-    Row(
-        Modifier
+    val glass = app.kite.launcher.ui.fluid.LocalGlass.current.on
+    val platter = androidx.compose.foundation.shape.RoundedCornerShape(30.dp)
+    // On a wide screen the dock keeps its icons together in the middle instead of spreading them edge to edge.
+    val outer = when {
+        vertical -> Modifier.fillMaxHeight()
+        foldGap != null -> Modifier
+        else -> Modifier
             .fillMaxWidth()
-            .padding(horizontal = 8.dp)
-            .onGloballyPositioned { geometry.dock = it.boundsInRoot() },
-    ) {
-        slots.forEachIndexed { index, slot ->
+            .wrapContentWidth(Alignment.CenterHorizontally)
+            .widthIn(max = (iconSize + 72.dp) * slots.size.coerceAtLeast(1) + 16.dp)
+    }
+    Box(outer) {
+        // Liquid Glass: the dock sits on a glass platter (one each side of a fold).
+        if (glass && foldGap == null) {
             Box(
                 Modifier
-                    .weight(1f)
-                    .height(iconSize + 24.dp),
-                contentAlignment = Alignment.Center,
+                    .matchParentSize()
+                    .padding(horizontal = if (vertical) 2.dp else 12.dp, vertical = if (vertical) 12.dp else 2.dp)
+                    .liquidGlass(platter, fill = 0.2f, rim = 0.6f),
+            )
+        }
+        if (liquid) DockLiquid(drag, geometry, iconSize, Modifier.matchParentSize())
+        val report = Modifier.onGloballyPositioned { geometry.dock = it.boundsInRoot() }
+        when {
+            vertical -> Column(
+                report
+                    .fillMaxHeight()
+                    .width(iconSize + 28.dp)
+                    .padding(vertical = 8.dp),
             ) {
-                if (!liquid) DockHover(drag, geometry, index, iconSize.value)
-                if (slot.folderName != null) {
-                    DockFolderTile(index, slot.folderName, slot.folderApps, settings, actions)
-                    return@Box
+                slots.forEachIndexed { i, slot ->
+                    DockCell(i, slot, settings, geometry, drag, actions, liquid, Modifier.weight(1f).fillMaxWidth())
                 }
-                val app = slot.app ?: return@Box
-                AppTile(
-                    app = app,
-                    iconSize = iconSize,
-                    themed = settings.themedIcons,
-                    showLabel = false,
-                    suggested = slot.suggested,
-                    onClick = { bounds -> actions.launch(app, bounds) },
-                    onLongClick = { actions.dockMenu(index, app, slot.suggested) },
-                    onDragStart = { root, size ->
-                        actions.beginDrag(DragPayload.FromDock(index, app, slot.suggested), root, Offset(size.width / 2, size.height / 2), size)
-                    },
-                    onDrag = actions::dragTo,
-                    onDragEnd = actions::endDrag,
-                    modifier = Modifier.graphicsLayer { alpha = if (draggedSlot == index) 0.2f else 1f },
-                )
+            }
+            foldGap != null -> Row(report.fillMaxWidth().padding(horizontal = 8.dp)) {
+                val half = (slots.size + 1) / 2
+                listOf(0 until half, half until slots.size).forEachIndexed { side, range ->
+                    if (side == 1) Spacer(Modifier.width(foldGap))
+                    Row(
+                        Modifier
+                            .weight(1f)
+                            .then(if (glass) Modifier.liquidGlass(platter, fill = 0.2f, rim = 0.6f) else Modifier),
+                    ) {
+                        for (i in range) {
+                            DockCell(i, slots[i], settings, geometry, drag, actions, liquid, Modifier.weight(1f).height(iconSize + 24.dp))
+                        }
+                    }
+                }
+            }
+            else -> Row(report.fillMaxWidth().padding(horizontal = 8.dp)) {
+                slots.forEachIndexed { i, slot ->
+                    DockCell(i, slot, settings, geometry, drag, actions, liquid, Modifier.weight(1f).height(iconSize + 24.dp))
+                }
             }
         }
     }
+}
+
+@Composable
+private fun DockCell(
+    index: Int,
+    slot: DockSlot,
+    settings: Settings,
+    geometry: HomeGeometry,
+    drag: DragState,
+    actions: HomeActions,
+    liquid: Boolean,
+    modifier: Modifier,
+) {
+    val iconSize = settings.iconSize.dp.dp
+    val draggedSlot = (drag.payload as? DragPayload.FromDock)?.slot
+    androidx.compose.runtime.DisposableEffect(index) { onDispose { geometry.dockSlotRects.remove(index) } }
+    Box(
+        modifier.onGloballyPositioned { geometry.dockSlotRects[index] = it.boundsInRoot() },
+        contentAlignment = Alignment.Center,
+    ) {
+        if (!liquid) DockHover(drag, geometry, index, iconSize.value)
+        if (slot.folderName != null) {
+            DockFolderTile(index, slot.folderName, slot.folderApps, settings, actions)
+            return@Box
+        }
+        val app = slot.app ?: return@Box
+        AppTile(
+            app = app,
+            iconSize = iconSize,
+            themed = settings.themedIcons,
+            showLabel = false,
+            suggested = slot.suggested,
+            onClick = { bounds -> actions.launch(app, bounds) },
+            onLongClick = { actions.dockMenu(index, app, slot.suggested) },
+            onDragStart = { root, size ->
+                actions.beginDrag(DragPayload.FromDock(index, app, slot.suggested), root, Offset(size.width / 2, size.height / 2), size)
+            },
+            onDrag = actions::dragTo,
+            onDragEnd = actions::endDrag,
+            modifier = Modifier.graphicsLayer { alpha = if (draggedSlot == index) 0.2f else 1f },
+        )
     }
 }
 
@@ -284,8 +422,12 @@ fun PixelSearchBar(
                 Icon(Icons.Rounded.Search, contentDescription = "Search", tint = cs.primary, modifier = Modifier.size(26.dp))
             }
             Spacer(Modifier.weight(1f))
-            IconButton(onClick = onVoice) {
-                Icon(Icons.Rounded.Mic, contentDescription = "Voice search", tint = tint)
+            // No voice app (phones without Google): no mic, rather than a button that can't do anything.
+            val hasVoice = remember { SystemActions.hasVoiceSearch(context) }
+            if (hasVoice) {
+                IconButton(onClick = onVoice) {
+                    Icon(Icons.Rounded.Mic, contentDescription = "Voice search", tint = tint)
+                }
             }
             if (onLens != null && !compact) {
                 IconButton(onClick = onLens) {
@@ -486,7 +628,7 @@ private fun GooeyDots(pager: PagerState, color: Color) {
  */
 @androidx.annotation.RequiresApi(31)
 @Composable
-private fun DockLiquid(drag: DragState, geometry: HomeGeometry, slots: Int, iconSize: Dp, modifier: Modifier) {
+private fun DockLiquid(drag: DragState, geometry: HomeGeometry, iconSize: Dp, modifier: Modifier) {
     val target = drag.target(geometry) as? DropTarget.Dock
     val over = drag.active && target != null
     val presence by androidx.compose.animation.core.animateFloatAsState(if (over) 1f else 0f, androidx.compose.animation.core.spring(dampingRatio = 0.6f, stiffness = 300f), label = "dockGoo")
@@ -499,10 +641,13 @@ private fun DockLiquid(drag: DragState, geometry: HomeGeometry, slots: Int, icon
     if (target != null) lastSlot.intValue = target.slot
     androidx.compose.foundation.Canvas(modifier.graphicsLayer { renderEffect = app.kite.launcher.ui.fluid.gooEffect(blur, 0.32f) }) {
         val dock = geometry.dock
-        val slotW = size.width / slots.coerceAtLeast(1)
-        val slotCenter = androidx.compose.ui.geometry.Offset(slotW * (lastSlot.intValue + 0.5f), size.height / 2)
-        val fx = (drag.position.x - dock.left).coerceIn(0f, size.width)
-        val finger = androidx.compose.ui.geometry.Offset(fx, size.height / 2)
+        val slotCenter = geometry.dockSlotCenter(lastSlot.intValue) - dock.topLeft
+        // The drop runs along the dock: across a row, or down the side column.
+        val finger = if (dock.height > dock.width) {
+            androidx.compose.ui.geometry.Offset(size.width / 2, (drag.position.y - dock.top).coerceIn(0f, size.height))
+        } else {
+            androidx.compose.ui.geometry.Offset((drag.position.x - dock.left).coerceIn(0f, size.width), size.height / 2)
+        }
         drawCircle(color, radius = r * presence, center = slotCenter)
         drawCircle(color, radius = r * 0.55f * presence, center = finger)
     }

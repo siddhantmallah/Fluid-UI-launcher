@@ -35,6 +35,25 @@
         android:name="android.permission.PACKAGE_USAGE_STATS"
         tools:ignore="ProtectedPermissions" />
 
+    <!-- Phones, wide phones, foldables and tablets: every screen size, resized freely (never letterboxed). -->
+    <supports-screens
+        android:anyDensity="true"
+        android:largeScreens="true"
+        android:normalScreens="true"
+        android:resizeable="true"
+        android:smallScreens="true"
+        android:xlargeScreens="true" />
+    <!-- Nothing here needs a SIM, camera, GPS or Wi-Fi radio, so Play shows the app on Wi-Fi tablets and the like. -->
+    <uses-feature android:name="android.hardware.telephony" android:required="false" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
+    <uses-feature android:name="android.hardware.location" android:required="false" />
+    <uses-feature android:name="android.hardware.location.network" android:required="false" />
+    <uses-feature android:name="android.hardware.location.gps" android:required="false" />
+    <uses-feature android:name="android.hardware.wifi" android:required="false" />
+    <uses-feature android:name="android.hardware.sensor.accelerometer" android:required="false" />
+    <uses-feature android:name="android.hardware.sensor.hinge_angle" android:required="false" />
+
     <!-- Android 11+ package visibility: exactly what a launcher needs, without QUERY_ALL_PACKAGES. -->
     <queries>
         <!-- Widget providers. -->
@@ -43,6 +62,8 @@
         </intent>
         <!-- Search bar: the Google app's Lens, or the standalone Lens app. -->
         <package android:name="com.google.android.googlequicksearchbox" />
+        <!-- Play Store: in-app updates and store links only when it's really there (phones without Google services). -->
+        <package android:name="com.android.vending" />
         <!-- Google Fonts provider (clock and Breath fonts). -->
         <package android:name="com.google.android.gms" />
         <!-- Linux mode hands commands to these terminals when they're installed. -->
@@ -86,6 +107,10 @@
         <intent>
             <action android:name="android.media.action.STILL_IMAGE_CAMERA" />
         </intent>
+        <!-- Lens: a camera app to take the photo with. -->
+        <intent>
+            <action android:name="android.media.action.IMAGE_CAPTURE" />
+        </intent>
         <intent>
             <action android:name="android.intent.action.WEB_SEARCH" />
         </intent>
@@ -126,15 +151,25 @@
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:roundIcon="@mipmap/ic_launcher"
+        android:resizeableActivity="true"
         android:supportsRtl="true"
         android:theme="@style/Theme.Kite">
+
+        <!-- Older Huawei (EMUI) and other tall/wide phones: use the whole screen, notch and all, never a letterbox. -->
+        <meta-data
+            android:name="android.max_aspect"
+            android:value="4.0" />
+        <meta-data
+            android:name="android.notch_support"
+            android:value="true" />
 
         <!-- The home screen itself. -->
         <activity
             android:name=".MainActivity"
             android:clearTaskOnLaunch="true"
-            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|screenLayout|smallestScreenSize|uiMode|density|fontScale|locale|layoutDirection"
+            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|screenLayout|smallestScreenSize|uiMode|density|fontScale|locale|layoutDirection|colorMode"
             android:excludeFromRecents="true"
+            android:resizeableActivity="true"
             android:exported="true"
             android:launchMode="singleTask"
             android:resumeWhilePausing="true"
@@ -152,8 +187,10 @@
         <!-- Settings also appears as an app, so it is reachable from any launcher. -->
         <activity
             android:name=".ui.settings.SettingsActivity"
+            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|screenLayout|smallestScreenSize|density"
             android:exported="true"
             android:label="@string/settings_label"
+            android:resizeableActivity="true"
             android:taskAffinity="${applicationId}.settings">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -168,6 +205,7 @@
         <!-- "Add to Home screen" from other apps (Chrome shortcuts, in-app widget pinning). -->
         <activity
             android:name=".ui.AddItemActivity"
+            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|screenLayout|smallestScreenSize|density"
             android:autoRemoveFromRecents="true"
             android:excludeFromRecents="true"
             android:exported="true"

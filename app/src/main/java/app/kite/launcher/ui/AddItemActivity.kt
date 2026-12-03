@@ -15,7 +15,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
-import androidx.compose.material3.AlertDialog
+import app.kite.launcher.ui.fluid.FluidAlertDialog as AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -133,7 +133,10 @@ class AddItemActivity : ComponentActivity() {
 
     private fun spanOf(info: AppWidgetProviderInfo, settings: Settings): Pair<Int, Int> {
         val metrics = resources.displayMetrics
-        val cellW = metrics.widthPixels / settings.homeColumns.toFloat()
+        // An unfolded foldable shows two home pages side by side, so a page is half the screen wide.
+        val twoPages = app.kite.launcher.ui.adaptive.DeviceGrid.isFoldable(this) && resources.configuration.screenWidthDp >= 600 &&
+            resources.configuration.screenWidthDp > resources.configuration.screenHeightDp * 0.9f
+        val cellW = metrics.widthPixels / (if (twoPages) 2f else 1f) / settings.homeColumns.toFloat()
         val cellH = metrics.heightPixels * 0.72f / settings.homeRows
         return kite.widgets.span(info, cellW, cellH, settings.homeColumns, settings.homeRows)
     }

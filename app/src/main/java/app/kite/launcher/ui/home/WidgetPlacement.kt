@@ -172,11 +172,13 @@ fun WidgetPlacement(
     }
 
     val ws = geometry.workspace
+    // With two pages showing (unfolded foldable), the frame goes on the page it's being placed on.
+    val pl = geometry.pageLeft(page)
     val cw = geometry.cellWidth
     val ch = geometry.cellHeight
     val frameW = with(density) { (cw * w).toDp() }
     val frameH = with(density) { (ch * h).toDp() }
-    val snapped = Offset(ws.left + cw * cell.first, ws.top + ch * cell.second)
+    val snapped = Offset(pl + cw * cell.first, ws.top + ch * cell.second)
     val lift by animateFloatAsState(if (dragOffset != null) 1f else 0f, label = "placementLift")
 
     Box(Modifier.fillMaxSize()) {
@@ -205,8 +207,8 @@ fun WidgetPlacement(
                         alpha = 0.92f
                     }
                     .padding(6.dp)
-                    .pointerInput(request, cw, ch, page, ws) {
-                        fun current() = Offset(ws.left + cw * cell.first, ws.top + ch * cell.second)
+                    .pointerInput(request, cw, ch, page, ws, pl) {
+                        fun current() = Offset(pl + cw * cell.first, ws.top + ch * cell.second)
                         detectDragGestures(
                             onDragStart = { dragOffset = current() },
                             onDragEnd = { dragOffset = null },
@@ -215,7 +217,7 @@ fun WidgetPlacement(
                             change.consume()
                             val next = (dragOffset ?: current()) + amount
                             dragOffset = next
-                            val nx = ((next.x - ws.left) / cw).roundToInt().coerceIn(0, cols - w)
+                            val nx = ((next.x - pl) / cw).roundToInt().coerceIn(0, cols - w)
                             val ny = ((next.y - ws.top) / ch).roundToInt().coerceIn(0, rows - h)
                             if (nx to ny != cell) {
                                 cell = nx to ny
@@ -247,7 +249,7 @@ fun WidgetPlacement(
                 val strong = t == stackHere
                 Box(
                     Modifier
-                        .offset { IntOffset((ws.left + cw * t.x).roundToInt(), (ws.top + ch * t.y).roundToInt()) }
+                        .offset { IntOffset((pl + cw * t.x).roundToInt(), (ws.top + ch * t.y).roundToInt()) }
                         .size(frameW, frameH)
                         .graphicsLayer { alpha = ring * if (strong || stackHere == null) 1f else 0.4f }
                         .padding(4.dp)

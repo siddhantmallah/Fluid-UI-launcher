@@ -56,8 +56,13 @@ fun FluidAlertDialog(
     text: @Composable (() -> Unit)? = null,
     properties: DialogProperties = DialogProperties(),
 ) {
+    // On a foldable, the dialog's window moves into one pane instead of straddling the fold.
+    val confirm: @Composable () -> Unit = {
+        app.kite.launcher.ui.adaptive.KeepOffFold()
+        confirmButton()
+    }
     if (!LocalFluid.current) {
-        MaterialAlertDialog(onDismissRequest, confirmButton, modifier, dismissButton, icon, title, text, properties = properties)
+        MaterialAlertDialog(onDismissRequest, confirm, modifier, dismissButton, icon, title, text, properties = properties)
         return
     }
     // Two springs a little out of step: width overshoots while height catches up, so it lands like jelly.
@@ -73,7 +78,7 @@ fun FluidAlertDialog(
     }
     MaterialAlertDialog(
         onDismissRequest = onDismissRequest,
-        confirmButton = confirmButton,
+        confirmButton = confirm,
         dismissButton = dismissButton,
         icon = icon,
         title = title,

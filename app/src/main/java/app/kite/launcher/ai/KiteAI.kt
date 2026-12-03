@@ -1,17 +1,23 @@
 package app.kite.launcher.ai
 
+import android.content.Context
+import app.kite.launcher.system.Gms
 import com.google.mlkit.genai.common.DownloadStatus
 import com.google.mlkit.genai.common.FeatureStatus
 import com.google.mlkit.genai.prompt.Generation
 import com.google.mlkit.genai.prompt.GenerativeModel
 import com.google.mlkit.genai.prompt.TextPart
 import com.google.mlkit.genai.prompt.generateContentRequest
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -51,30 +57,74 @@ object KiteAI {
 
     val ready: Boolean get() = enabled && _status.value == Status.Ready
 
+    /**
+     * False on phones without Google Play services (Huawei, Fire, AOSP): there's no AICore there, so ML Kit is
+     * never touched and everything uses the rule-based path. Set once from [attach].
+     */
+    @Volatile private var platformOk = true
+
+    /** Call once at app start, before [enabled] is set. */
+    fun attach(context: Context) {
+        platformOk = Gms.available(context.applicationContext)
+        if (!platformOk) {
+            android.util.Log.i("KiteAI", "No Google Play services: on-device AI off, rules only")
+            if (enabled) _status.value = Status.Unavailable
+        }
+    }
+
     private fun client(): GenerativeModel = model ?: Generation.getClient().also { model = it }
+
+    /**
+     * Runs an ML Kit/AICore call off to the side and waits at most [timeoutMs]. Any failure — including
+     * NoClassDefFoundError/LinkageError/SecurityException when AICore is missing — comes back as null.
+     */
+    private suspend fun <T> guarded(what: String, timeoutMs: Long, block: suspend () -> T?): T? {
+        val job = scope.async { block() }
+        val out: T? = try {
+            withTimeoutOrNull(timeoutMs) { job.await() }
+        } catch (t: Throwable) {
+            if (t is CancellationException && !currentCoroutineContext().isActive) {
+                job.cancel()
+                throw t // the caller went away; let it cancel normally
+            }
+            android.util.Log.w("KiteAI", "$what failed", t)
+            null
+        }
+        if (out == null) {
+            job.cancel()
+            android.util.Log.w("KiteAI", "$what gave nothing (failed, timed out or empty)")
+        }
+        return out
+    }
 
     fun refresh() {
         if (!enabled) return
+        if (!platformOk) {
+            _status.value = Status.Unavailable
+            return
+        }
         scope.launch {
-            _status.value = runCatching {
-                val raw = client().checkStatus()
-                android.util.Log.i("KiteAI", "AICore status = $raw")
-                when (raw) {
-                    FeatureStatus.AVAILABLE -> Status.Ready
-                    FeatureStatus.DOWNLOADABLE -> Status.Downloadable
-                    FeatureStatus.DOWNLOADING -> Status.Downloading
-                    else -> Status.Unavailable
-                }
-            }.onFailure { android.util.Log.w("KiteAI", "AICore status check failed", it) }
-                .getOrDefault(Status.Unavailable)
+            val raw = guarded("AICore status check", STATUS_TIMEOUT_MS) { client().checkStatus() }
+            android.util.Log.i("KiteAI", "AICore status = $raw")
+            val next = when (raw) {
+                FeatureStatus.AVAILABLE -> Status.Ready
+                FeatureStatus.DOWNLOADABLE -> Status.Downloadable
+                FeatureStatus.DOWNLOADING -> Status.Downloading
+                else -> Status.Unavailable // includes null: failed or timed out
+            }
+            if (enabled) _status.value = next
         }
     }
 
     /** Asks AICore to fetch Gemini Nano (only when the user taps Download). */
     fun download() {
+        if (!platformOk) {
+            _status.value = Status.Unavailable
+            return
+        }
         scope.launch {
             _status.value = Status.Downloading
-            runCatching {
+            try {
                 client().download().collect { s ->
                     when (s) {
                         is DownloadStatus.DownloadCompleted -> _status.value = Status.Ready
@@ -82,7 +132,10 @@ object KiteAI {
                         else -> _status.value = Status.Downloading
                     }
                 }
-            }.onFailure { refresh() }
+            } catch (t: Throwable) {
+                android.util.Log.w("KiteAI", "download failed", t)
+                refresh()
+            }
         }
     }
 
@@ -91,18 +144,18 @@ object KiteAI {
         if (!ready) return null
         cache[prompt]?.let { return it }
         return lock.withLock {
-            withTimeoutOrNull(timeoutMs) {
-                runCatching {
-                    val request = generateContentRequest(TextPart(prompt)) {
-                        this.temperature = temperature
-                        this.maxOutputTokens = maxTokens
-                    }
-                    client().generateContent(request).candidates.firstOrNull()?.text
-                        ?.trim()?.trim('"', '“', '”')?.takeIf { it.isNotBlank() }
-                }.onFailure { android.util.Log.w("KiteAI", "generation failed", it) }.getOrNull()
-            } ?: run { android.util.Log.w("KiteAI", "generation gave nothing (timeout or empty)"); null }
+            guarded("generation", timeoutMs) {
+                val request = generateContentRequest(TextPart(prompt)) {
+                    this.temperature = temperature
+                    this.maxOutputTokens = maxTokens
+                }
+                client().generateContent(request).candidates.firstOrNull()?.text
+                    ?.trim()?.trim('"', '“', '”')?.takeIf { it.isNotBlank() }
+            }
         }?.also { cache[prompt] = it }
     }
+
+    private const val STATUS_TIMEOUT_MS = 5_000L
 
     // ---- Kite's uses -----------------------------------------------------------------------------
 

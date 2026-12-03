@@ -32,7 +32,7 @@ class SettingsActivity : ComponentActivity() {
                     app.kite.launcher.ui.fluid.LocalGlass provides app.kite.launcher.ui.fluid.GlassLook(settings.liquidGlass, settings.glassAmount),
                     app.kite.launcher.ui.components.LocalIconTone provides settings.iconTone,
                     app.kite.launcher.ui.fluid.LocalPourIn provides androidx.compose.runtime.remember { app.kite.launcher.ui.fluid.PourIn() },
-                ) { SettingsScreen(settings, onBack = ::finish) }
+                ) { app.kite.launcher.ui.adaptive.ProvideWindowLayout { SettingsScreen(settings, onBack = ::finish) } }
             }
         }
     }

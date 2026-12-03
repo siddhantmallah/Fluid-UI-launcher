@@ -149,6 +149,7 @@ import app.kite.launcher.ui.menu.GroupPickerDialog
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.CancellationException
 import kotlin.math.roundToInt
+import app.kite.launcher.ui.adaptive.unfoldReveal
 
 /** The full-screen wallpaper picker, opened from the home menu or the setup wizard. */
 object WallpaperPickerHost {
@@ -175,7 +176,8 @@ fun LauncherRoot(vm: LauncherViewModel, onAddWidget: (AppWidgetProviderInfo, Int
             LocalDotStyle provides settings.dotStyle,
             LocalFluid provides settings.fluidDesign,
         ) {
-            Box(Modifier.fillMaxSize()) {
+            // Opening a foldable: the home screen comes into focus as the big screen opens.
+            Box(Modifier.fillMaxSize().unfoldReveal()) {
                 LauncherContent(vm, onAddWidget)
                 // First-run setup over the home screen; "Run setup again" in Settings brings it back.
                 var setupClosed by remember { mutableStateOf(false) }
@@ -546,18 +548,16 @@ private fun LauncherContent(vm: LauncherViewModel, onAddWidget: (AppWidgetProvid
                 val h = payload.spanH.coerceIn(1, geometry.rows)
                 if (hover?.mergeWith != null) {
                     // Swallowed by the folder.
-                    val c = Offset(ws.left + geometry.cellWidth * (target.x + 0.5f), ws.top + geometry.cellHeight * (target.y + 0.5f) - iconLift)
+                    val c = Offset(geometry.pageLeft(target.page) + geometry.cellWidth * (target.x + 0.5f), ws.top + geometry.cellHeight * (target.y + 0.5f) - iconLift)
                     Settle(payload, from, c, start, 0.3f, null, target.page)
                 } else {
-                    val c = if (payload.isApp) Offset(ws.left + geometry.cellWidth * (target.x + 0.5f), ws.top + geometry.cellHeight * (target.y + 0.5f))
-                    else Offset(ws.left + geometry.cellWidth * (target.x + w / 2f), ws.top + geometry.cellHeight * (target.y + h / 2f))
+                    val c = if (payload.isApp) Offset(geometry.pageLeft(target.page) + geometry.cellWidth * (target.x + 0.5f), ws.top + geometry.cellHeight * (target.y + 0.5f))
+                    else Offset(geometry.pageLeft(target.page) + geometry.cellWidth * (target.x + w / 2f), ws.top + geometry.cellHeight * (target.y + h / 2f))
                     Settle(payload, from, c, start, 1f, target, target.page, hover?.displaced ?: emptyMap())
                 }
             }
             is DropTarget.Dock -> {
-                val d = geometry.dock
-                val slotW = d.width / geometry.dockSlots.coerceAtLeast(1)
-                Settle(payload, from, Offset(d.left + slotW * (target.slot + 0.5f), d.center.y), start, 1f, null)
+                Settle(payload, from, geometry.dockSlotCenter(target.slot), start, 1f, null)
             }
             DropTarget.Remove -> Settle(payload, from, geometry.removeZone.center, start, 0f, null)
             DropTarget.Uninstall -> Settle(payload, from, geometry.uninstallZone.center, start, 0f, null)
@@ -644,7 +644,8 @@ private fun LauncherContent(vm: LauncherViewModel, onAddWidget: (AppWidgetProvid
                 lensPhoto.value = photo
                 runCatching { lensCapture.launch(photo) }.onFailure { SystemActions.toast(context, "No camera app found") }
             }
-            override val hasLens: Boolean get() = true
+            // Hidden without the Lens app or the Google app + a camera (phones without Google). Cached for a minute.
+            override val hasLens: Boolean get() = SystemActions.lensAvailable(context)
         }
     }
 
@@ -1226,7 +1227,7 @@ private fun DragGhost(drag: DragState, settings: Settings, geometry: HomeGeometr
     val labelShift = with(density) { if (settings.homeLabels) 11.dp.toPx() else 0f }
     val mergeCenter = if (merge != null && hover != null) {
         Offset(
-            geometry.workspace.left + geometry.cellWidth * (hover.cell.x + 0.5f),
+            geometry.pageLeft(hover.cell.page) + geometry.cellWidth * (hover.cell.x + 0.5f),
             geometry.workspace.top + geometry.cellHeight * (hover.cell.y + 0.5f) - labelShift,
         )
     } else {

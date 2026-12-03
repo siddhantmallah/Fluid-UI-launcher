@@ -191,8 +191,18 @@ fun AppDrawer(
         else buildMap { shown.forEachIndexed { i, app -> putIfAbsent(sectionLetter(app.label), i + offset) } }
     }
 
-    val wide = LocalConfiguration.current.screenWidthDp >= 600
-    val columns = if (wide) GridCells.Adaptive(96.dp) else GridCells.Fixed(settings.drawerColumns)
+    // Phones use the column count from Settings; wide windows fit as many ~96 dp columns as there's room for.
+    // Unfolded like a book, an even count with even margins puts the fold between two columns, never on an icon.
+    val window = app.kite.launcher.ui.adaptive.LocalWindowLayout.current
+    val bookFold = window.bookFold != null
+    val columns = when {
+        bookFold -> {
+            val n = ((window.widthDp - 48f) / 96f).toInt().coerceAtLeast(4)
+            GridCells.Fixed(if (n % 2 == 0) n else n - 1)
+        }
+        window.wide -> GridCells.Adaptive(96.dp)
+        else -> GridCells.Fixed(settings.drawerColumns)
+    }
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
     val fluid = LocalFluid.current
@@ -298,7 +308,7 @@ fun AppDrawer(
                 LazyVerticalGrid(
                     columns = columns,
                     state = gridState,
-                    contentPadding = PaddingValues(start = 8.dp, end = 24.dp, top = 4.dp, bottom = navBottom + 130.dp),
+                    contentPadding = PaddingValues(start = if (bookFold) 24.dp else 8.dp, end = 24.dp, top = 4.dp, bottom = navBottom + 130.dp),
                     modifier = Modifier
                         .fillMaxSize()
                         .onPlaced { gridSpot.coords = it }

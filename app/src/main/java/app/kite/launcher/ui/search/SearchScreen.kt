@@ -194,7 +194,7 @@ fun SearchScreen(
                 focus = focus,
                 onBack = onClose,
                 onGo = ::runFirst,
-                onVoice = { SystemActions.voiceSearch(context) },
+                onVoice = { SystemActions.voiceSearch(context, settings.webEngine) },
             )
             LazyColumn(
                 contentPadding = PaddingValues(bottom = navBottom + 24.dp),
@@ -526,8 +526,7 @@ private fun aiQuickAction(context: android.content.Context, intent: KiteAI.Inten
             else SystemActions.start(ctx, android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("content://contacts/people/")))
         }
         "navigate" -> if (value.isBlank()) null else QuickAction("Directions to $value", "Fluid AI · Maps", Icons.Outlined.Directions) { ctx ->
-            SystemActions.start(ctx, android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("google.navigation:q=" + android.net.Uri.encode(value)))) ||
-                SystemActions.start(ctx, android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("geo:0,0?q=" + android.net.Uri.encode(value))))
+            SystemActions.directions(ctx, value)
         }
         "web" -> if (value.isBlank()) null else QuickAction("Search the web for \"$value\"", "Fluid AI", Icons.Outlined.Public) { SystemActions.webSearch(it, value, settings.webEngine) }
         "settings" -> SettingsShortcuts.search(value).firstOrNull()?.let { st -> QuickAction("Open ${st.title} settings", "Fluid AI", st.icon) { st.open(it) } }
