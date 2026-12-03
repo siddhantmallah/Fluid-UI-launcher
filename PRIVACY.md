@@ -1,6 +1,6 @@
 # Fluid AI Launcher — Privacy Policy
 
-_Last updated: 2 December 2026_
+_Last updated: 3 December 2026_
 
 Fluid AI Launcher ("the app") is a home screen (launcher) for Android. It is built to work on your phone:
 it has **no accounts, no ads, no analytics and no tracking**, and the developer does not collect,
@@ -28,6 +28,12 @@ sent over the internet.
 - **Drive times** (At a Glance, if you add a place): the start and end coordinates are sent to the
   free OSRM routing service, or to TomTom if you add your own TomTom key. Turning an address into
   coordinates uses Android's built-in geocoder.
+- **Home and work address search** (Settings, if you set a home or work place): the text you type is
+  sent to [Photon](https://photon.komoot.io/), an OpenStreetMap address search, and to Android's
+  built-in geocoder to suggest matching places. To list nearby places first, your approximate location
+  (rounded to about 100 m) is sent with it. When you check the spot on the map, map tiles for that area
+  come from [OpenStreetMap](https://www.openstreetmap.org/), and moving the pin sends its coordinates to
+  Photon to look up the address there. The place you pick is saved only on your phone.
 - **Web search, Maps, Google Lens, Play Store**: when you choose these, the app opens the app or
   website you picked (for example your browser, Google Maps or the Google app) and hands it your
   search or photo. What happens next is covered by that service's own privacy policy.
@@ -36,7 +42,7 @@ Updates come from Google Play; the app itself never downloads or installs anythi
 
 ## Permissions
 
-- **Location (approximate)** — weather and drive times. Optional.
+- **Location (approximate)** — weather, drive times and listing nearby places first in address search. Optional.
 - **Contacts, Calendar** — search results and your next event. Optional, off until you turn them on.
 - **Notification access** — dots, Now playing and summaries. Optional.
 - **Usage access** — smarter app suggestions. Optional.

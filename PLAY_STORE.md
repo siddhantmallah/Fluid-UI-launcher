@@ -88,6 +88,9 @@ Full description draft:
   - **App info and performance → Other user-generated content:** *Yes*, only when the user sends an AI
     report (reason, note, the reported question/answer); not shared; purpose *App functionality*
     (content moderation); optional.
+  - **Personal info → Address** (since 1.3.0): collected, not shared, processed ephemerally, optional,
+    purpose *App functionality*. Home/work search sends the typed text to Photon (OpenStreetMap) and
+    the phone's geocoder; the map loads OpenStreetMap tiles; the picked place is stored on the phone only.
   - Everything else (contacts, calendar, app activity, notifications): *not collected* (on-device only).
   - Data encrypted in transit: Yes (HTTPS). Users can request deletion: not applicable (nothing stored).
 
