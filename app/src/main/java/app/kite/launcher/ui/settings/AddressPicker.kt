@@ -56,6 +56,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
@@ -335,7 +336,8 @@ private fun PinMap(lat: Double, lng: Double, modifier: Modifier, onMoved: (Doubl
     fun report() = onMoved(tileToLat(cy, zoom), tileToLon(cx, zoom))
 
     val density = androidx.compose.ui.platform.LocalDensity.current
-    Box(modifier.background(Color(0xFFE8E4DC))) {
+    // Tiles are drawn around the centre and run past the edges; clip so they stop at the map's box.
+    Box(modifier.clipToBounds().background(Color(0xFFE8E4DC))) {
         Canvas(
             Modifier
                 .fillMaxSize()
