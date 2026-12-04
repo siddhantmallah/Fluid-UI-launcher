@@ -300,7 +300,10 @@ fun Workspace(
                         .graphicsLayer {
                             // Elastic pages: while swiping, the grid stretches like an accordion and settles flat.
                             val off = page - (pager.currentPage + pager.currentPageOffsetFraction)
-                            translationX = off * pageWidthPx * 0.1f * relX
+                            // The stretch fades out as a page leaves the screen, so a neighbouring page at rest
+                            // keeps its icons inside its own bounds instead of peeking in at the edge.
+                            val stretch = off * (2f * (1f - abs(off))).coerceIn(0f, 1f)
+                            translationX = stretch * pageWidthPx * 0.1f * relX
                             // Outer items start later; at rest (unfurl = 1) every item is exactly 1 — never oversized.
                             val lag = fromCenter * 0.45f
                             val unfold = ((unfurl() - lag) / (1f - lag)).coerceAtLeast(0f)

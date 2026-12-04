@@ -186,7 +186,7 @@ object Keys {
     val themeAllIcons = booleanPreferencesKey("theme_all_icons")
     /**
      * Which set of defaults applies to settings you never changed. Pinned once per install: true for
-     * installs from 1.4.0 on (the calm set: no tilt, no dock suggestions, no AI groups, swipe down for
+     * installs from 1.4.1 on (the calm set: no tilt, no dock suggestions, no AI groups, swipe down for
      * notifications, no drawer buddy); false for people who updated, so their phone keeps behaving as before.
      */
     val calmDefaults = booleanPreferencesKey("calm_defaults")

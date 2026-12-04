@@ -17,8 +17,8 @@ android {
         minSdk = 26
         // Track the newest platform so the launcher opts into current behaviour (edge-to-edge, predictive back, ...).
         targetSdk = 37
-        versionCode = 12
-        versionName = "1.4.0"
+        versionCode = 13
+        versionName = "1.4.1"
         // Where in-app "Report AI response" sends reports (Play's AI-generated content policy). Set
         // aiReportUrl in gradle.properties or ~/.gradle/gradle.properties, e.g. a Google Form's formResponse URL
         // or any HTTPS endpoint that accepts a form POST. Empty: reports fall back to the issue tracker.

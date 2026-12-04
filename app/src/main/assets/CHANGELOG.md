@@ -3,13 +3,13 @@
 Newest first. Each "## version — date" section is shown in "What's new" after updating, and
 scripts/release.ps1 prints it as the Play Store release notes (keep it under 500 characters).
 
-## 1.4.0 — 2026-12-04
+## 1.4.1 — 2026-12-04
 - Calmer out of the box: swipe down for notifications, a steady dock, A–Z drawer.
 - Setup in 4 quick steps that rebuild your home screen from the apps you use.
 - Reset settings in one tap.
 - No pop-ups after updates; What's new waits in Settings.
 - Respects "Remove animations".
-- Lighter and faster; smoother folders and dragging across pages.
+- Lighter and faster; smoother folders, pages and dragging.
 - Icons of uninstalled apps no longer block space; grid changes rearrange cleanly.
 - App lock covers widgets and Now Playing; Private Space stays private.
 
