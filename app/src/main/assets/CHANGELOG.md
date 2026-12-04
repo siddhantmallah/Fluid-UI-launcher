@@ -3,6 +3,11 @@
 Newest first. Each "## version — date" section is shown in "What's new" after updating, and
 scripts/release.ps1 prints it as the Play Store release notes (keep it under 500 characters).
 
+## 1.4.2 — 2026-12-04
+- Widgets of locked apps stay hidden until you unlock the app.
+- Lighter on battery: your Fluid AI wallpaper is drawn once, not twice.
+- Wallpaper photo downloads are size-limited, so a huge file can't eat your data.
+
 ## 1.4.1 — 2026-12-04
 - Calmer out of the box: swipe down for notifications, a steady dock, A–Z drawer.
 - Setup in 4 quick steps that rebuild your home screen from the apps you use.

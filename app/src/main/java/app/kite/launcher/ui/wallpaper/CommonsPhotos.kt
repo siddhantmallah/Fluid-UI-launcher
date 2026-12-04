@@ -75,6 +75,26 @@ internal object CommonsPhotos {
     private fun categoryQuery(category: String, limit: Int) =
         query("generator=categorymembers&gcmtype=file&gcmsort=timestamp&gcmdir=desc&gcmlimit=$limit&gcmtitle=${enc("Category:$category")}")
 
+    /** Size caps: Commons answers are small, but a bad or hijacked response could stream without end. */
+    private const val MAX_JSON = 4L shl 20
+    /** Thumbnails and previews are 960–1920 px JPEGs (well under 2 MB). */
+    private const val MAX_PREVIEW = 8L shl 20
+    /** A full wallpaper; a bigger original is skipped for the next smaller size Commons offers. */
+    private const val MAX_FULL = 24L shl 20
+
+    /** Copies at most [max] bytes, failing (instead of filling the disk) when there are more. */
+    private fun java.io.InputStream.copyCapped(out: java.io.OutputStream, max: Long) {
+        val buf = ByteArray(64 * 1024)
+        var total = 0L
+        while (true) {
+            val n = read(buf)
+            if (n < 0) return
+            total += n
+            if (total > max) throw IOException("larger than ${max shr 20} MB")
+            out.write(buf, 0, n)
+        }
+    }
+
     @Throws(IOException::class)
     private fun get(url: String): ByteArray {
         val conn = URL(url).openConnection() as HttpURLConnection
@@ -84,14 +104,17 @@ internal object CommonsPhotos {
             conn.setRequestProperty("User-Agent", UA)
             val code = conn.responseCode
             if (code !in 200..299) throw IOException("HTTP $code for $url")
-            return conn.inputStream.use { it.readBytes() }
+            if (conn.contentLengthLong > MAX_JSON) throw IOException("answer too large")
+            val out = java.io.ByteArrayOutputStream()
+            conn.inputStream.use { it.copyCapped(out, MAX_JSON) }
+            return out.toByteArray()
         } finally {
             conn.disconnect()
         }
     }
 
     @Throws(IOException::class)
-    private fun download(url: String, into: File) {
+    private fun download(url: String, into: File, max: Long = MAX_PREVIEW) {
         val conn = URL(url).openConnection() as HttpURLConnection
         try {
             conn.connectTimeout = 10_000
@@ -99,8 +122,14 @@ internal object CommonsPhotos {
             conn.setRequestProperty("User-Agent", UA)
             val code = conn.responseCode
             if (code !in 200..299) throw IOException("HTTP $code for $url")
+            if (conn.contentLengthLong > max) throw IOException("image larger than ${max shr 20} MB")
             val tmp = File(into.path + ".part")
-            conn.inputStream.use { input -> tmp.outputStream().use { input.copyTo(it) } }
+            try {
+                conn.inputStream.use { input -> tmp.outputStream().use { input.copyCapped(it, max) } }
+            } catch (e: IOException) {
+                tmp.delete()
+                throw e
+            }
             if (!tmp.renameTo(into)) {
                 into.delete()
                 if (!tmp.renameTo(into)) throw IOException("can't move download")
@@ -261,7 +290,7 @@ internal object CommonsPhotos {
         val file = File(context.cacheDir, "wallpaper_download.jpg")
         for (url in candidates) {
             val ok = runCatching {
-                download(url, file)
+                download(url, file, MAX_FULL)
                 val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 BitmapFactory.decodeFile(file.path, bounds)
                 bounds.outWidth > 0 && bounds.outHeight > 0

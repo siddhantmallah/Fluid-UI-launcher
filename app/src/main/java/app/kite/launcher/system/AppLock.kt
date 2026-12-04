@@ -57,12 +57,24 @@ object AppLock {
     private var keyguard: KeyguardManager? = null
     private var appContext: Context? = null
 
+    /** Told (on the main thread) whenever what's locked or unlocked changes, so locked widgets can cover up. */
+    private val listeners = java.util.concurrent.CopyOnWriteArraySet<() -> Unit>()
+
+    fun addListener(listener: () -> Unit) { listeners += listener }
+
+    fun removeListener(listener: () -> Unit) { listeners -= listener }
+
+    private fun changed() = listeners.forEach { it() }
+
     fun start(app: Application, prefs: Prefs) {
         appContext = app
         userManager = app.getSystemService(UserManager::class.java)
         keyguard = app.getSystemService(KeyguardManager::class.java)
         CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate).launch {
-            prefs.userData.map { it.locked }.distinctUntilChanged().collect { _locked.value = it }
+            prefs.userData.map { it.locked }.distinctUntilChanged().collect {
+                _locked.value = it
+                changed()
+            }
         }
         ContextCompat.registerReceiver(
             app,
@@ -102,7 +114,10 @@ object AppLock {
     fun canLock(context: Context): Boolean =
         context.getSystemService(KeyguardManager::class.java)?.isDeviceSecure == true
 
-    fun relock() = unlocked.clear()
+    fun relock() {
+        unlocked.clear()
+        changed()
+    }
 
     /** Runs [open] now if [key] isn't locked (or was unlocked since the screen went off), otherwise after you unlock. */
     fun open(key: String, label: String, open: () -> Unit) {
@@ -114,6 +129,7 @@ object AppLock {
         if (ctx != null && !canLock(ctx)) {
             // Paused (no screen lock): say so instead of quietly waving the app through, then let it open.
             unlocked += key
+            changed()
             android.widget.Toast.makeText(ctx, "App lock is paused — set a screen lock to guard $label", android.widget.Toast.LENGTH_LONG).show()
             open()
             return
@@ -126,6 +142,7 @@ object AppLock {
         authenticate(activity, "Unlock $label") { ok ->
             if (ok) {
                 unlocked += key
+                changed()
                 open()
             }
         }

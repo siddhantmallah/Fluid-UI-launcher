@@ -136,6 +136,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.key
 import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import androidx.compose.ui.graphics.Color
 import app.kite.launcher.ui.fluid.AuroraBackdrop
 import app.kite.launcher.ui.fluid.LiquidAppMenu
@@ -425,6 +426,26 @@ private fun LauncherContent(vm: LauncherViewModel, onAddWidget: (AppWidgetProvid
     // The home screen's alpha is 0 here (see its graphicsLayer below), so its live widgets may rest.
     val homeHidden = remember { { drawer.progress >= 1f || searchReveal.value >= 1f } }
     val drawsOwnWallpaper = ownWallpaper != null
+    // Kite's own copy covers the whole screen, and it's the same picture as the system wallpaper: letting the
+    // window show the system wallpaper too had Android draw it underneath every frame for nothing. Once our copy
+    // has been drawn, stop asking for it; ask again whenever Kite isn't drawing its own (live wallpaper, Linux home).
+    // Only while home is in front: as an app opens or closes over it, the system wallpaper is back underneath, so a
+    // window animation never uncovers a bare backdrop (and a hidden home costs nothing either way).
+    val homeResumed by remember(lifecycleOwner) {
+        lifecycleOwner.lifecycle.currentStateFlow.map { it.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED) }
+    }.collectAsStateWithLifecycle(initialValue = false, minActiveState = androidx.lifecycle.Lifecycle.State.CREATED)
+    val coversSystemWallpaper = drawsOwnWallpaper && !settings.linuxMode && homeResumed
+    LaunchedEffect(coversSystemWallpaper) {
+        val w = activity?.window ?: return@LaunchedEffect
+        if (coversSystemWallpaper) {
+            // Two frames: the first one with our wallpaper must be on screen before the system one goes away.
+            withFrameNanos { }
+            withFrameNanos { }
+            w.clearFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
+        } else {
+            w.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
+        }
+    }
     LaunchedEffect(fluid, blurOk, drawsOwnWallpaper) {
         val w = activity?.window ?: return@LaunchedEffect
         if (Build.VERSION.SDK_INT < 31) return@LaunchedEffect
