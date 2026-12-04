@@ -79,6 +79,29 @@ import app.kite.launcher.ui.fluid.liquidGlass
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+/**
+ * Soft scrims that keep white text readable on bright wallpapers without hiding them. They're drawn full screen
+ * under the home screen rather than inside it: the home screen shrinks as the drawer opens and slides in after
+ * unlocking, and a scrim moving with it left a bright, unshaded strip of wallpaper along the screen's edges.
+ */
+@Composable
+fun HomeScrim(darkText: Boolean, alpha: () -> Float, modifier: Modifier = Modifier) {
+    if (darkText) return
+    Box(
+        modifier
+            .fillMaxSize()
+            .graphicsLayer { this.alpha = alpha() }
+            .background(
+                Brush.verticalGradient(
+                    0f to Color.Black.copy(alpha = 0.2f),
+                    0.25f to Color.Transparent,
+                    0.7f to Color.Transparent,
+                    1f to Color.Black.copy(alpha = 0.28f),
+                ),
+            ),
+    )
+}
+
 @Composable
 fun HomeScreen(
     workspace: List<PlacedItem>,
@@ -97,21 +120,7 @@ fun HomeScreen(
 
     CompositionLocalProvider(LocalContentColor provides fg) {
         Box(modifier.fillMaxSize()) {
-            if (!darkText) {
-                // Soft scrims keep text readable on bright wallpapers without hiding them.
-                Box(
-                    Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                0f to Color.Black.copy(alpha = 0.2f),
-                                0.25f to Color.Transparent,
-                                0.7f to Color.Transparent,
-                                1f to Color.Black.copy(alpha = 0.28f),
-                            ),
-                        ),
-                )
-            }
+            // The text scrims are drawn by HomeScrim, outside this (scaled and sliding) layer.
             val window = app.kite.launcher.ui.adaptive.LocalWindowLayout.current
             val tabletop = window.tabletop
             val bookFold = window.bookFold

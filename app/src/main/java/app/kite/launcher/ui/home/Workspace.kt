@@ -234,14 +234,30 @@ fun Workspace(
             StackSheets(req, items.map { it.item }, cellWpx, cellHpx, cols, rows, binder, onClose = { stackSheet = it }, onFinish = actions::finishResize)
         }
 
+        // The pager cuts off whatever it draws at its own edges. Inset 8dp from the screen, that cut showed as faint
+        // vertical seams where the outer icons' shadows and glass reach past it (beside the last column). So on a
+        // single-page layout the pager reaches out to the screen edges; the pages keep their exact place and size
+        // (content padding), and the gap between pages grows by the same amount so a neighbour never peeks in.
+        // Only small side gaps are bridged: never over a side dock or a navigation bar.
+        val bridgeMax = with(density) { 24.dp.toPx() }
+        val edgeL = if (split == null && restLeft in 0f..bridgeMax) restLeft else 0f
+        val edgeR = (window.width - restLeft - areaPx).let { if (split == null && window.width > 0 && it in 0f..bridgeMax) it else 0f }
         // Swipe between pages (dragging flips pages from the screen edges instead).
         HorizontalPager(
             state = pager,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .layout { measurable, constraints ->
+                    val l = edgeL.roundToInt()
+                    val r = edgeR.roundToInt()
+                    val w = constraints.maxWidth + l + r
+                    val placeable = measurable.measure(constraints.copy(minWidth = w, maxWidth = w))
+                    layout(constraints.maxWidth, placeable.height) { placeable.place(-l, 0) }
+                }
+                .fillMaxSize(),
             beyondViewportPageCount = 1,
             userScrollEnabled = !drag.active && resizingId == null,
             pageSize = if (split != null) androidx.compose.foundation.pager.PageSize.Fixed(pageW) else androidx.compose.foundation.pager.PageSize.Fill,
-            pageSpacing = split?.let { with(density) { it.gap.toDp() } } ?: 0.dp,
+            pageSpacing = split?.let { with(density) { it.gap.toDp() } } ?: with(density) { (edgeL + edgeR).roundToInt().toDp() },
             contentPadding = split?.let {
                 with(density) {
                     androidx.compose.foundation.layout.PaddingValues(
@@ -249,7 +265,9 @@ fun Workspace(
                         end = (areaPx - it.secondStart - it.paneWidth).coerceAtLeast(0f).toDp(),
                     )
                 }
-            } ?: androidx.compose.foundation.layout.PaddingValues(0.dp),
+            } ?: with(density) {
+                androidx.compose.foundation.layout.PaddingValues(start = edgeL.roundToInt().toDp(), end = edgeR.roundToInt().toDp())
+            },
         ) { page ->
           androidx.compose.runtime.DisposableEffect(page) { onDispose { geometry.pageLefts.remove(page) } }
           // The page's real left edge, even scrolled off screen: boundsInRoot() is cut to the screen, so a page

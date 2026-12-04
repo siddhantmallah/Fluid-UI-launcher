@@ -3,9 +3,10 @@
 Newest first. Each "## version — date" section is shown in "What's new" after updating, and
 scripts/release.ps1 prints it as the Play Store release notes (keep it under 500 characters).
 
-## 1.4.2 — 2026-12-04
+## 1.4.3 — 2026-12-04
 - Widgets of locked apps stay hidden until you unlock the app.
-- Lighter on battery: your Fluid AI wallpaper is drawn once, not twice.
+- No more faint lines at the screen edges, or a band at the top when the drawer opens or the phone unlocks.
+- App names on the home screen share one colour, and the Bold clock is one solid colour.
 - Wallpaper photo downloads are size-limited, so a huge file can't eat your data.
 
 ## 1.4.1 — 2026-12-04

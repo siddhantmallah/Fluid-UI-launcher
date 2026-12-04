@@ -107,14 +107,16 @@ object WallpaperLuma {
         fun contrast(a: Float, b: Float) = (max(a, b) + 0.05f) / (min(a, b) + 0.05f)
         val whiteC = contrast(1f, mean)
         val blackC = contrast(0.01f, mean)
-        val preferLight = if (lightText) whiteC >= 2.2f || whiteC >= blackC else whiteC > blackC * 1.6f
-        val best = if (preferLight) whiteC else blackC
-        val text = if (preferLight) Color.White else Color(0xE6000000)
+        // Every name keeps the home screen's one text colour: flipping single names to black or white made a
+        // mixed, messy look on colourful wallpapers. Where that colour is hard to read, a soft backing helps instead.
+        val best = if (lightText) whiteC else blackC
+        val text = if (lightText) Color.White else Color(0xE6000000)
         val busy = spread > 0.16f
+        val poor = best < 2.2f
         val plate = when {
             best >= 4.5f && !busy -> null
-            preferLight -> Color.Black.copy(alpha = if (busy) 0.34f else 0.26f)
-            else -> Color.White.copy(alpha = if (busy) 0.5f else 0.38f)
+            lightText -> Color.Black.copy(alpha = if (busy || poor) 0.34f else 0.26f)
+            else -> Color.White.copy(alpha = if (busy || poor) 0.5f else 0.38f)
         }
         return CellTone(text, plate)
     }

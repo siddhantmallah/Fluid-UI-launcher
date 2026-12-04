@@ -84,7 +84,7 @@ private fun rememberClockLook(style: ClockStyle): ClockLook {
         }
         ClockStyle.Bold -> {
             val f = rememberGoogleFont("Nunito", "sans-serif-black", FontWeight.Black, FontWeight.ExtraBold)
-            remember(f) { ClockLook(f, FontWeight.Black, 0.64f, -0.03f, 0.62f, 0.62f, f, FontWeight.ExtraBold, false, "EEEdMMM", { it.uppercase(locale) }, 0.12f) }
+            remember(f) { ClockLook(f, FontWeight.Black, 0.64f, -0.03f, 1f, 1f, f, FontWeight.ExtraBold, false, "EEEdMMM", { it.uppercase(locale) }, 0.12f) }
         }
         ClockStyle.Mono -> {
             val f = rememberGoogleFont("JetBrains Mono", "monospace", FontWeight.Light, FontWeight.Normal)
