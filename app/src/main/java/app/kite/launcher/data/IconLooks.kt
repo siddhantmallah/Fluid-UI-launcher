@@ -385,24 +385,83 @@ object IconLooks {
         return count > n * n / 40 && sum / count < 0.3f
     }
 
+    private fun hasSquareForeground(drawable: AdaptiveIconDrawable, sizePx: Int): Boolean {
+        val fg = drawable.foreground ?: return false
+        val n = 64
+        val bmp = Bitmap.createBitmap(n, n, Bitmap.Config.ARGB_8888)
+        val bleed = n / 4
+        fg.setBounds(-bleed, -bleed, n + bleed, n + bleed)
+        fg.draw(Canvas(bmp))
+        return squareBounds(bmp, minFill = 0.5f) != null
+    }
+
     fun tile(drawable: Drawable, dark: Boolean, sizePx: Int): Bitmap {
         val bitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
         val bleed = (sizePx * 0.25f).toInt()
         if (drawable is AdaptiveIconDrawable) {
             // A dark logo (black text on yellow, say) would vanish on the dark tile: keep its own background then.
-            val background = if (dark && !hasDarkForeground(drawable)) darkTile() else drawable.background
+            // So would a foreground that is itself a solid square (some themed icons): on the dark tile it reads as a
+            // pasted-on square. Keep its own background so the square blends into it.
+            val background = if (dark && !hasDarkForeground(drawable) && !hasSquareForeground(drawable, sizePx)) darkTile() else drawable.background
             background?.apply { setBounds(-bleed, -bleed, sizePx + bleed, sizePx + bleed); draw(canvas) }
             drawable.foreground?.apply { setBounds(-bleed, -bleed, sizePx + bleed, sizePx + bleed); draw(canvas) }
         } else {
+            val icon = drawable.toBitmap(sizePx, sizePx)
+            val square = squareBounds(icon)
+            if (square != null) {
+                // Already a full square tile (some apps, and some phone themes, hand out a flat square bitmap):
+                // shrunk onto our tile it showed as a white square inside a dark one. Let it fill the shape instead.
+                canvas.drawBitmap(icon, square, android.graphics.RectF(0f, 0f, sizePx.toFloat(), sizePx.toFloat()), Paint(Paint.FILTER_BITMAP_FLAG))
+                return bitmap
+            }
             val background = if (dark) darkTile() else ColorDrawable(Color.WHITE)
             background.setBounds(0, 0, sizePx, sizePx)
             background.draw(canvas)
-            val icon = drawable.toBitmap(sizePx, sizePx)
             val inset = sizePx * 0.14f
             canvas.drawBitmap(icon, null, android.graphics.RectF(inset, inset, sizePx - inset, sizePx - inset), Paint(Paint.FILTER_BITMAP_FLAG))
         }
         return bitmap
+    }
+
+    /**
+     * The opaque square a legacy icon is drawn as, when it is one (a filled, roughly square block covering most of
+     * the bitmap, corners included, with at most a little rounding), else null for ordinary shaped logos.
+     */
+    private fun squareBounds(icon: Bitmap, minFill: Float = 0.6f): android.graphics.Rect? {
+        val n = icon.width
+        if (n < 8 || icon.height != n) return null
+        val px = IntArray(n * n)
+        icon.getPixels(px, 0, n, 0, 0, n, n)
+        var l = n
+        var t = n
+        var r = -1
+        var b = -1
+        for (y in 0 until n) for (x in 0 until n) {
+            if (Color.alpha(px[y * n + x]) > 200) {
+                if (x < l) l = x
+                if (x > r) r = x
+                if (y < t) t = y
+                if (y > b) b = y
+            }
+        }
+        val w = r - l + 1
+        val h = b - t + 1
+        if (w < n * minFill || h < n * minFill || kotlin.math.abs(w - h) > n * 0.06f) return null
+        // Filled: nearly every pixel inside the box is opaque, and so are points close to its corners (a round or
+        // irregular logo leaves its corners empty).
+        var opaque = 0
+        for (y in t..b) for (x in l..r) if (Color.alpha(px[y * n + x]) > 200) opaque++
+        if (opaque < w * h * 0.93f) return null
+        val k = (w * 0.12f).toInt()
+        val corners = listOf(l + k to t + k, r - k to t + k, l + k to b - k, r - k to b - k)
+        if (corners.any { (x, y) -> Color.alpha(px[y * n + x]) <= 200 }) return null
+        // Trim the bitmap's own rounded corners (their radius is where the top row turns opaque) so the shape
+        // mask, not those corners, makes the outline: a 45° point on a corner arc sits 0.3 × radius in from each side.
+        var radius = 0
+        while (l + radius < r && Color.alpha(px[t * n + l + radius]) <= 200) radius++
+        val trim = (radius * 0.32f + w * 0.01f).toInt().coerceAtMost(w / 6)
+        return android.graphics.Rect(l + trim, t + trim, r + 1 - trim, b + 1 - trim)
     }
 
     private fun darkTile(): Drawable = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(DARK_TOP, DARK_BOTTOM))

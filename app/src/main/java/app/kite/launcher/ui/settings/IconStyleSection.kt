@@ -3,6 +3,8 @@ package app.kite.launcher.ui.settings
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -47,7 +49,23 @@ fun IconStylePicker(selected: IconLook, onSelect: (IconLook) -> Unit, modifier: 
     val samples = rememberSampleApps()
     Row(
         horizontalArrangement = Arrangement.spacedBy(10.dp),
-        modifier = modifier.horizontalScroll(rememberScrollState()),
+        modifier = modifier
+            // The row scrolls: fade its far edge so the last card reads as "more this way", not cut off.
+            .graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }
+            .drawWithContent {
+                drawContent()
+                val fade = 28.dp.toPx()
+                drawRect(
+                    androidx.compose.ui.graphics.Brush.horizontalGradient(
+                        0f to androidx.compose.ui.graphics.Color.Black,
+                        1f to androidx.compose.ui.graphics.Color.Transparent,
+                        startX = size.width - fade,
+                        endX = size.width,
+                    ),
+                    blendMode = androidx.compose.ui.graphics.BlendMode.DstIn,
+                )
+            }
+            .horizontalScroll(rememberScrollState()),
     ) {
         IconLook.entries.forEach { look ->
             val on = look == selected

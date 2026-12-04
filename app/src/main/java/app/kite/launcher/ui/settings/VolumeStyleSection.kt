@@ -46,11 +46,11 @@ fun VolumeStyleSection(selected: VolumeStyle, helperOn: Boolean, onNeedHelper: (
                 )
             }
         }
-        Row(
+        // Wraps onto a second line instead of scrolling off the edge of the card.
+        @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+        androidx.compose.foundation.layout.FlowRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier
-                .padding(start = 56.dp, top = 8.dp)
-                .horizontalScroll(rememberScrollState()),
+            modifier = Modifier.padding(start = 56.dp, top = 8.dp, end = 8.dp),
         ) {
             VolumeStyle.entries.forEach { style ->
                 FilterChip(

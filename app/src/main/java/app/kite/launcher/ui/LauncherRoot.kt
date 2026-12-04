@@ -823,14 +823,20 @@ private fun LauncherContent(vm: LauncherViewModel, onAddWidget: (AppWidgetProvid
             if (searchOpen || searchReveal.value > 0f) {
                 val panelColor = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = panelAlpha)
                 val drop = rememberCameraDrop()
-                if (searchReveal.value < 0.995f) {
+                val full = searchReveal.value >= 0.995f
+                // The colour wash is a full-screen rectangle: ease it in once the drop has filled the screen
+                // instead of snapping it on (it showed up as a box at the top right).
+                val wash by androidx.compose.animation.core.animateFloatAsState(if (full) 1f else 0f, tween(if (full) 420 else 0), label = "searchWash")
+                if (!full) {
                     LiquidDrop(progress = { searchReveal.value }, color = panelColor, drop = drop)
                 } else {
-                    Box(Modifier.fillMaxSize().background(panelColor)) { AuroraBackdrop(strength = 0.2f) }
+                    Box(Modifier.fillMaxSize().background(panelColor)) { AuroraBackdrop(Modifier.graphicsLayer { alpha = wash }, strength = 0.2f) }
                 }
                 Box(
                     Modifier.graphicsLayer {
-                        val p = ((searchReveal.value - 0.45f) / 0.45f).coerceIn(0f, 1f)
+                        // Only once the drop is nearly full width: earlier, the search bar and icons showed outside
+                        // the drop as a hard-edged block.
+                        val p = ((searchReveal.value - 0.7f) / 0.27f).coerceIn(0f, 1f)
                         alpha = p
                         translationY = (1f - p) * -24.dp.toPx()
                     },

@@ -78,6 +78,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
@@ -211,7 +212,7 @@ fun AppDrawer(
     val cornerPx = with(LocalDensity.current) { 28.dp.toPx() }
     val buddy = app.kite.launcher.ui.mascot.anime.rememberDrawerBuddy()
     val panelColor = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = panelAlpha)
-    val archPath = remember { androidx.compose.ui.graphics.Path() }
+    val liquid = remember { LiquidEdge() }
     Surface(
         modifier = modifier
             .fillMaxSize()
@@ -231,23 +232,7 @@ fun AppDrawer(
                                 cornerRadius = androidx.compose.ui.geometry.CornerRadius(cornerPx),
                             )
                         } else {
-                            // One convex outline: an arch (top of an oval, y = 0 in the middle, ~0.9 × sag at
-                            // the sides) closed by the panel's sides and bottom. The GPU fills convex shapes
-                            // directly, with no masks and no seams.
-                            val cy = 2.2f * sag
-                            val rx = size.width * 0.62f
-                            val edge = Math.toDegrees(kotlin.math.acos((size.width / 2f / rx).toDouble())).toFloat()
-                            archPath.rewind()
-                            archPath.arcTo(
-                                androidx.compose.ui.geometry.Rect(size.width / 2f - rx, 0f, size.width / 2f + rx, cy * 2f),
-                                180f + edge,
-                                180f - 2f * edge,
-                                true,
-                            )
-                            archPath.lineTo(size.width, size.height)
-                            archPath.lineTo(0f, size.height)
-                            archPath.close()
-                            drawPath(archPath, panelColor)
+                            drawPath(liquid.edge(size.width, size.height, p, sag, edgeDepth), panelColor)
                         }
                     }
                 } else {
@@ -257,11 +242,29 @@ fun AppDrawer(
         color = if (fluid) Color.Transparent else panelColor,
         shape = if (fluid) androidx.compose.ui.graphics.RectangleShape else RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
     ) {
-        // Fluid: frosted glass over the blurred wallpaper, with a slow colour wash.
-        if (fluid && visible) AuroraBackdrop(strength = 0.22f)
+        // Fluid: frosted glass over the blurred wallpaper, with a slow colour wash. The wash is a plain rectangle, so
+        // it only comes in as the liquid edge settles flat; mid-swipe it showed as a hard-edged box beside the edge.
+        if (fluid && visible) {
+            AuroraBackdrop(
+                Modifier.graphicsLayer { alpha = ((controller.progress - 0.85f) / 0.15f).coerceIn(0f, 1f) },
+                strength = 0.22f,
+            )
+        }
         Column(
             Modifier
                 .fillMaxSize()
+                // The content rides under the liquid edge: the sides of the edge lag behind the middle, so without
+                // this the tabs and the A–Z index poke out above the edge at the sides mid-swipe.
+                .then(
+                    if (fluid) {
+                        Modifier.graphicsLayer {
+                            val p = controller.progress.coerceIn(0f, 1f)
+                            translationY = 4f * p * (1f - p) * edgeDepth
+                        }
+                    } else {
+                        Modifier
+                    },
+                )
                 .nestedScroll(controller.nestedScroll)
                 .imePadding(),
         ) {
@@ -395,7 +398,6 @@ fun AppDrawer(
                         .align(Alignment.BottomCenter)
                         .padding(bottom = pillBottom)
                         .then(if (searchFocused || query.isNotEmpty()) Modifier.fillMaxWidth(0.86f) else Modifier)
-                        .animateContentSize(androidx.compose.animation.core.spring(dampingRatio = 0.72f, stiffness = 420f))
                         .graphicsLayer {
                             // Slide down and shrink away like a drop sinking; spring back up.
                             val p = pillProgress
@@ -404,7 +406,19 @@ fun AppDrawer(
                             scaleX = sc
                             scaleY = sc
                             alpha = p.coerceIn(0f, 1f)
-                        },
+                        }
+                        // Outside animateContentSize's clip, so the shadow stays a soft round glow.
+                        .then(
+                            if (fluid) {
+                                Modifier.dropShadow(
+                                    CircleShape,
+                                    androidx.compose.ui.graphics.shadow.Shadow(radius = 18.dp, color = Color.Black.copy(alpha = 0.16f), offset = androidx.compose.ui.unit.DpOffset(0.dp, 6.dp)),
+                                )
+                            } else {
+                                Modifier
+                            },
+                        )
+                        .animateContentSize(androidx.compose.animation.core.spring(dampingRatio = 0.72f, stiffness = 420f)),
                 )
                 if (letterIndex.size > 1) {
                     FastScroller(
@@ -471,7 +485,9 @@ private fun DrawerSearchField(
         modifier = modifier
             .then(if (floating) Modifier else Modifier.fillMaxWidth())
             .height(if (floating) 44.dp else 48.dp)
-            .then(if (floating && fluid) Modifier.liquidGlass(CircleShape, fill = 0.04f, rim = 0.5f) else Modifier),
+            // No shadow from the glass here: the call site's animateContentSize clips to the pill's box, which cut
+            // the soft shadow off square and left dark wedges in the pill's corners. The call site draws it instead.
+            .then(if (floating && fluid) Modifier.liquidGlass(CircleShape, fill = 0.04f, rim = 0.5f, shadow = false) else Modifier),
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,

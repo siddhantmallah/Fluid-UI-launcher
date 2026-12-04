@@ -362,9 +362,20 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 if (home?.id == payload.folderId) return@updateHome current
             }
             // An app pulled out of a folder leaves it first (a folder left with one app becomes that app).
-            val layout = if (payload is DragPayload.FromFolder) takeOutOfFolder(current, payload) else current
+            val taken = if (payload is DragPayload.FromFolder) takeOutOfFolder(current, payload) else current
             val w = payload.spanW.coerceIn(1, cols)
             val h = payload.spanH.coerceIn(1, rows)
+            // Leftovers of apps that are gone (uninstalled, or in a profile that's no longer there) aren't drawn on
+            // the home screen, but they still held their cells: dropping on that empty-looking spot sent the icon
+            // somewhere else. The spot looks free, so it is: the invisible leftover makes way.
+            val present = apps.value.mapTo(HashSet()) { it.key }
+            val layout = if (present.isEmpty()) {
+                taken
+            } else {
+                taken.items
+                    .filter { it.type == ItemType.App && it.ref !in present && it.page == page && it.overlaps(x, y, w, h) }
+                    .fold(taken) { l, ghost -> l.remove(ghost.id) }
+            }
             val except = (payload as? DragPayload.FromWorkspace)?.item?.id
             // Dropping an app onto an app makes a folder; onto a folder adds it — like Pixel.
             val occupant = layout.items.firstOrNull { it.page == page && it.id != except && it.overlaps(x, y, 1, 1) }

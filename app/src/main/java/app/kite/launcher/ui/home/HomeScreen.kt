@@ -270,6 +270,10 @@ private fun Dock(
             .wrapContentWidth(Alignment.CenterHorizontally)
             .widthIn(max = (iconSize + 72.dp) * slots.size.coerceAtLeast(1) + 16.dp)
     }
+    if (!vertical && foldGap == null) {
+        PlatterDock(slots, settings, geometry, drag, actions, liquid, glass, outer)
+        return
+    }
     Box(outer) {
         // Liquid Glass: the dock sits on a glass platter (one each side of a fold).
         if (glass && foldGap == null) {
@@ -317,6 +321,54 @@ private fun Dock(
     }
 }
 
+/**
+ * The phone dock, laid out like iOS: one glass platter inset from the screen edges, with the same breathing room
+ * above, below and either side of the icons, and the icons evenly spread inside it. The icons shrink a little
+ * when six large ones wouldn't otherwise fit, rather than running into the platter's rounded ends.
+ */
+@Composable
+private fun PlatterDock(
+    slots: List<DockSlot>,
+    settings: Settings,
+    geometry: HomeGeometry,
+    drag: DragState,
+    actions: HomeActions,
+    liquid: Boolean,
+    glass: Boolean,
+    outer: Modifier,
+) {
+    val count = slots.size.coerceAtLeast(1)
+    androidx.compose.foundation.layout.BoxWithConstraints(outer.padding(horizontal = 10.dp)) {
+        val inner = 10.dp // platter edge to the first and last icon's cell
+        val gap = 6.dp // least room between two icons
+        val fit = (maxWidth - inner * 2) / count - gap
+        val icon = minOf(settings.iconSize.dp.dp, fit).coerceAtLeast(36.dp)
+        val padV = 8.dp // plus AppTile's own 8 dp: 16 dp of glass above and below each icon
+        val height = icon + 16.dp + padV * 2
+        val shape = androidx.compose.foundation.shape.RoundedCornerShape(minOf(height / 2, 34.dp))
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(height)
+                // Clear glass: what's behind bends at the rim, with only a breath of frost on top.
+                .then(if (glass) Modifier.liquidGlass(shape, fill = 0.07f, rim = 0.75f) else Modifier),
+        ) {
+            if (liquid) DockLiquid(drag, geometry, icon, Modifier.matchParentSize())
+            Row(
+                Modifier
+                    .onGloballyPositioned { geometry.dock = it.boundsInRoot() }
+                    .fillMaxSize()
+                    .padding(horizontal = inner, vertical = padV),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                slots.forEachIndexed { i, slot ->
+                    DockCell(i, slot, settings, geometry, drag, actions, liquid, Modifier.weight(1f).fillMaxHeight(), iconOverride = icon)
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun DockCell(
     index: Int,
@@ -327,8 +379,9 @@ private fun DockCell(
     actions: HomeActions,
     liquid: Boolean,
     modifier: Modifier,
+    iconOverride: Dp? = null,
 ) {
-    val iconSize = settings.iconSize.dp.dp
+    val iconSize = iconOverride ?: settings.iconSize.dp.dp
     val draggedSlot = (drag.payload as? DragPayload.FromDock)?.slot
     androidx.compose.runtime.DisposableEffect(index) { onDispose { geometry.dockSlotRects.remove(index) } }
     Box(
@@ -337,7 +390,7 @@ private fun DockCell(
     ) {
         if (!liquid) DockHover(drag, geometry, index, iconSize.value)
         if (slot.folderName != null) {
-            DockFolderTile(index, slot.folderName, slot.folderApps, settings, actions)
+            DockFolderTile(index, slot.folderName, slot.folderApps, settings, actions, iconOverride)
             return@Box
         }
         val app = slot.app ?: return@Box

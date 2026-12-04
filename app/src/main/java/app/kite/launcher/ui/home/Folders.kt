@@ -578,8 +578,8 @@ fun AppPickerDialog(
 
 /** A folder in the dock: tap (or long-press) to open it in place. */
 @Composable
-fun DockFolderTile(slot: Int, name: String, apps: List<AppItem>, settings: Settings, actions: HomeActions) {
-    val iconSize = settings.iconSize.dp.dp
+fun DockFolderTile(slot: Int, name: String, apps: List<AppItem>, settings: Settings, actions: HomeActions, size: androidx.compose.ui.unit.Dp? = null) {
+    val iconSize = size ?: settings.iconSize.dp.dp
     var bounds by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
     val bounce = remember { Animatable(1f) }
     LaunchedEffect(apps.size) {

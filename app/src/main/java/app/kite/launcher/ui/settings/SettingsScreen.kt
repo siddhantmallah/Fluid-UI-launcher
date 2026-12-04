@@ -355,7 +355,12 @@ fun SettingsScreen(settings: Settings, onBack: () -> Unit) {
                 },
                 scrollBehavior = scroll,
                 colors = if (glass.on) {
-                    TopAppBarDefaults.largeTopAppBarColors(containerColor = androidx.compose.ui.graphics.Color.Transparent, scrolledContainerColor = pageColor)
+                    // Scrolled under the title, the rows used to show straight through the see-through page colour
+                    // and collide with it: the collapsed bar gets a near-solid backing.
+                    TopAppBarDefaults.largeTopAppBarColors(
+                        containerColor = androidx.compose.ui.graphics.Color.Transparent,
+                        scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.96f),
+                    )
                 } else {
                     TopAppBarDefaults.largeTopAppBarColors()
                 },
@@ -692,7 +697,7 @@ fun SettingsScreen(settings: Settings, onBack: () -> Unit) {
                 }
             }
             item {
-                SwitchRow("Charging animation", "A red-to-green glow with time to full when you plug in", Icons.Outlined.BatteryChargingFull, settings.chargingGlow) {
+                SwitchRow("Charging animation", "A small capsule drips from the camera with the level and time to full when you plug in", Icons.Outlined.BatteryChargingFull, settings.chargingGlow) {
                     put(Keys.chargingGlow, it)
                 }
             }

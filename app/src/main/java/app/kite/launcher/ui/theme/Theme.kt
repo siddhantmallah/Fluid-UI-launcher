@@ -85,5 +85,9 @@ fun KiteTheme(settings: Settings, content: @Composable () -> Unit) {
         dark -> DarkFallback
         else -> LightFallback
     }
-    MaterialTheme(colorScheme = scheme, content = content)
+    MaterialTheme(colorScheme = scheme) {
+        // Glass surfaces use see-through copies of theme colours, which Material can't pair with a text colour, so it
+        // falls back to LocalContentColor, black by default: unreadable in dark mode. Default to the theme's text colour.
+        androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides scheme.onSurface, content = content)
+    }
 }
