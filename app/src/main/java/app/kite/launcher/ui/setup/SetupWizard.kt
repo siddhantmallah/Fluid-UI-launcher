@@ -142,13 +142,21 @@ object SetupGate {
     }.getOrDefault(false)
 }
 
+/**
+ * The first-run steps. Kept to what gets you home: bring your apps over, make it the home app, pick a look.
+ * Clock, widgets, wallpaper, the buddy and permissions used to be steps too (nine in all, behind an anime title
+ * card), and people gave up before reaching their home screen; those all live in Settings and ask when needed.
+ *
+ * Apps comes first because starting from an empty home screen is the biggest hassle of switching launchers.
+ * The old launcher's layout can't be copied (Samsung, Pixel and most others keep it readable by system apps
+ * only), so it's rebuilt from the apps you actually use, with the usual dock.
+ */
 internal enum class Step(val title: String) {
-    Welcome("Welcome"), Home("Home screen"), Look("Look"), Clock("Clock"), Widgets("Widgets"),
-    Apps("Apps"), Wallpaper("Wallpaper"), Permissions("Permissions"), Done("All set"),
+    Apps("Your apps"), Home("Home screen"), Look("Look"), Done("All set"),
 }
 
 /** How much of the space under the top bar each step's hero takes; the sheet gets the rest. */
-private val HeroFractions = floatArrayOf(0.44f, 0.40f, 0.40f, 0.34f, 0.32f, 0.26f, 0.48f, 0.30f, 0.36f)
+private val HeroFractions = floatArrayOf(0.26f, 0.40f, 0.40f, 0.36f)
 
 /** Everything chosen so far; survives rotation and the activity being recreated (e.g. after the home-app dialog). */
 internal class SetupChoices {
@@ -253,7 +261,7 @@ internal fun suggestApps(apps: List<AppItem>, favorites: List<String>, onHome: S
 }
 
 /**
- * First-run welcome and setup: home role, look, clock, widgets, apps, wallpaper and permissions.
+ * First-run setup: home role, your apps and the look (see [Step]).
  * Skippable at every step. Writes [SetupKeys.setupDone] and calls [onDone] when finished or skipped.
  * [initialClockStyle] is the saved clock style, if the caller has it (defaults to Modern).
  *
@@ -281,8 +289,6 @@ fun SetupWizard(
         SetupChoices().apply { clockStyle = initialClockStyle.takeIf { it in ClockStyles } ?: "Modern" }
     }
     var finished by remember { mutableStateOf(false) }
-    // The anime title card in front of the very first page (not when coming back mid-setup).
-    var showCover by rememberSaveable { mutableStateOf(choices.furthest == 0 && choices.step == 0) }
     val leave = remember { Animatable(0f) }
 
     val layout = userData.layout
@@ -323,15 +329,12 @@ fun SetupWizard(
 
     // ---- App suggestions, worked out once the app list is in ----
     val favorites = remember { runCatching { kiteApp.apps.defaultFavoritePackages() }.getOrDefault(emptyList()) }
-    LaunchedEffect(apps.isNotEmpty()) {
-        if (choices.apps == null && apps.isNotEmpty()) {
-            val picks = suggestApps(apps, favorites, onHome, userData.stats)
-            choices.suggested = picks
-            choices.apps = picks
-        }
-    }
+    // Which picked apps go in the dock rather than on the grid (phone, messages, browser, camera). Saved as text so
+    // it survives the activity being recreated, like [choices].
+    var dockPicks by rememberSaveable { mutableStateOf("") }
     var picking by remember { mutableStateOf(false) }
-    fun pickForMe() {
+    /** Rebuilds the home screen from the apps you use (or the essentials, without Usage access). */
+    fun pickForMe(touched: Boolean = true) {
         if (picking || apps.isEmpty()) return
         picking = true
         scope.launch {
@@ -341,9 +344,35 @@ fun SetupWizard(
                 // Show the picks first in the grid, ahead of the original suggestions.
                 choices.suggested = (result.keys + choices.suggested).distinct()
                 choices.pickSource = result.source
-                choices.appsTouched = true
+                if (touched) choices.appsTouched = true
+                dockPicks = result.dock.joinToString("\n")
+            } else if (choices.apps == null) {
+                val picks = suggestApps(apps, favorites, onHome, userData.stats)
+                choices.suggested = picks
+                choices.apps = picks
             }
             picking = false
+        }
+    }
+    // The rebuild is ready the moment the step opens; you only adjust it.
+    LaunchedEffect(apps.isNotEmpty()) {
+        if (choices.apps == null && apps.isNotEmpty()) pickForMe(touched = false)
+    }
+    // "Use what I use most" sends you to Usage access; coming back with it granted redoes the picks from real use.
+    var rebuildOnReturn by rememberSaveable { mutableStateOf(false) }
+    LifecycleResumeEffect(Unit) {
+        if (rebuildOnReturn) {
+            rebuildOnReturn = false
+            if (Usage.hasAccess(context)) pickForMe()
+        }
+        onPauseOrDispose { }
+    }
+    fun rebuild() {
+        if (!Usage.hasAccess(context)) {
+            rebuildOnReturn = true
+            Usage.openSettings(context)
+        } else {
+            pickForMe()
         }
     }
 
@@ -395,11 +424,12 @@ fun SetupWizard(
     fun finish(completed: Boolean) {
         if (finished) return
         finished = true
-        val applyWidgets = completed || choices.widgetsTouched || choices.furthest > Step.Widgets.ordinal
+        val applyWidgets = choices.widgetsTouched
         val applyApps = completed || choices.appsTouched || choices.furthest > Step.Apps.ordinal
         val widgetsToAdd = if (applyWidgets) WidgetOptions.map { it.type }.filter { it in choices.widgets && it !in placedTypes } else emptyList()
         val widgetsToRemove = if (applyWidgets) layout.items.filter { it.type in choices.removedWidgets && WidgetOptions.any { o -> o.type == it.type } } else emptyList()
         val appsToAdd = if (applyApps && choices.placeApps) choices.apps.orEmpty().filter { it !in onHome }.take(MAX_APPS) else emptyList()
+        val dockKeys = dockPicks.split('\n').filter { it.isNotEmpty() }
         val clocks = layout.items.filter { it.type == ItemType.Clock }
         val showClock = choices.showClock
         vm.viewModelScope.launch {
@@ -408,8 +438,12 @@ fun SetupWizard(
             if (showClock == true && clocks.isEmpty()) vm.addBuiltin(ItemType.Clock).join()
             widgetsToRemove.forEach { vm.removeItem(it).join() }
             widgetsToAdd.forEach { vm.addBuiltin(it).join() }
-            // Quietly (no toast per app), skipping anything that's already there.
-            appsToAdd.forEach { HomeEditor.addApp(kiteApp, it) }
+            // Phone, messages, browser and camera go to the dock like on most phones; the rest onto the home screen,
+            // quietly (no toast per app), skipping anything that's already there.
+            // (An essential you un-ticked stays out; one already on the home screen moves down into the dock.)
+            val docked = if (!(applyApps && choices.placeApps)) emptySet()
+            else vm.fillEmptyDock(dockKeys.filter { it in onHome || it in appsToAdd })
+            appsToAdd.filter { it !in docked }.forEach { HomeEditor.addApp(kiteApp, it) }
         }
         // The sheet sinks away and the buddy lifts off while the home screen fades in underneath.
         if (!reduced) scope.launch { leave.animateTo(1f, tween(420, easing = FastOutSlowInEasing)) }
@@ -582,7 +616,6 @@ fun SetupWizard(
                             bottomSpace = bottomSpace,
                         )
                         when (Step.entries[page]) {
-                            Step.Welcome -> WelcomeStep(g)
                             Step.Home -> HomeStep(
                                 g,
                                 isDefault,
@@ -597,24 +630,6 @@ fun SetupWizard(
                                 onLook = { vm.putSetting(Keys.iconLook, it.name) },
                                 onShape = { vm.putSetting(Keys.iconShape, it.name) },
                             )
-                            Step.Clock -> ClockStep(
-                                g,
-                                choices.clockStyle,
-                                choices.showClock ?: hasClock,
-                                onStyle = { style ->
-                                    choices.clockStyle = style
-                                    vm.putSetting(SetupKeys.clockStyle, style)
-                                },
-                                onShowClock = { choices.showClock = it },
-                            )
-                            Step.Widgets -> WidgetsStep(g, settings, choices.widgets, placedTypes, choices.removedWidgets) { type ->
-                                choices.widgetsTouched = true
-                                if (type in placedTypes) {
-                                    choices.removedWidgets = if (type in choices.removedWidgets) choices.removedWidgets - type else choices.removedWidgets + type
-                                } else {
-                                    choices.widgets = if (type in choices.widgets) choices.widgets - type else choices.widgets + type
-                                }
-                            }
                             Step.Apps -> AppsStep(
                                 g,
                                 apps,
@@ -629,7 +644,8 @@ fun SetupWizard(
                                 },
                                 source = choices.pickSource,
                                 picking = picking,
-                                onPickForMe = { pickForMe() },
+                                usageOn = usageOn,
+                                onPickForMe = { rebuild() },
                                 onClear = {
                                     choices.apps = choices.apps.orEmpty().filter { it in onHome }
                                     choices.appsTouched = true
@@ -643,8 +659,6 @@ fun SetupWizard(
                                     else -> current
                                 }
                             }
-                            Step.Wallpaper -> WallpaperStep(g, onPickWallpaper)
-                            Step.Permissions -> PermissionsStep(g, permissions, choices.skipped) { key -> choices.skipped = choices.skipped + key }
                             Step.Done -> DoneStep(
                                 g,
                                 listOf(
@@ -654,16 +668,6 @@ fun SetupWizard(
                                         Icons.Rounded.Apps,
                                         "Icons",
                                         settings.iconLook.label + if (settings.iconShape != IconShape.System) " · ${settings.iconShape.label}" else "",
-                                    ),
-                                    SummaryRow(Icons.Rounded.Schedule, "Clock", if (choices.showClock ?: hasClock) choices.clockStyle else "Hidden"),
-                                    SummaryRow(
-                                        Icons.Rounded.Widgets,
-                                        "Widgets",
-                                        listOfNotNull(
-                                            newWidgets.joinToString { it.title }.ifEmpty { null },
-                                            WidgetOptions.filter { it.type in choices.removedWidgets && it.type in placedTypes }
-                                                .joinToString { it.title }.ifEmpty { null }?.let { "removing $it" },
-                                        ).joinToString(" · ").ifEmpty { "No changes" },
                                     ),
                                     SummaryRow(
                                         Icons.Rounded.Apps,
@@ -675,8 +679,6 @@ fun SetupWizard(
                                             else -> "$newApps new on home"
                                         },
                                     ),
-                                    SummaryRow(Icons.Rounded.Wallpaper, "Wallpaper", if (wallpaper != null) "Moving wallpaper" else "Phone's own"),
-                                    SummaryRow(Icons.Rounded.VerifiedUser, "Permissions", "${permissions.count { it.granted }} of ${permissions.size} allowed"),
                                 ),
                             )
                         }
@@ -708,7 +710,7 @@ fun SetupWizard(
                                     .padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 16.dp),
                             ) {
                                 AnimatedVisibility(
-                                    visible = step != Step.Welcome,
+                                    visible = step != Step.entries.first(),
                                     enter = fadeIn() + expandHorizontally(),
                                     exit = fadeOut() + shrinkHorizontally(),
                                 ) {
@@ -718,7 +720,6 @@ fun SetupWizard(
                                     }
                                 }
                                 val label = when (step) {
-                                    Step.Welcome -> "Get started"
                                     Step.Home -> if (isDefault) "Next" else "Not now"
                                     Step.Done -> "Start"
                                     else -> "Next"
@@ -734,7 +735,6 @@ fun SetupWizard(
                     }
                 }
             }
-            if (showCover) AnimeCover(onStart = { showCover = false }, reduced = reduced)
         }
     }
 }

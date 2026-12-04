@@ -15,7 +15,6 @@ import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Work
 import androidx.compose.material.icons.outlined.WbSunny
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -26,6 +25,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import app.kite.launcher.data.Settings
 import app.kite.launcher.glance.AgendaEvent
@@ -129,7 +129,8 @@ data class BatteryLevel(val level: Int, val charging: Boolean)
 fun rememberBatteryLevel(): State<BatteryLevel?> {
     val context = LocalContext.current
     val state = remember { mutableStateOf<BatteryLevel?>(null) }
-    DisposableEffect(context) {
+    // Only while home is started: nothing shows the level in the background, and registering again re-reads it.
+    LifecycleStartEffect(context) {
         fun read(intent: Intent?) {
             if (intent == null) return
             val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
@@ -142,7 +143,7 @@ fun rememberBatteryLevel(): State<BatteryLevel?> {
             override fun onReceive(c: Context?, intent: Intent?) = read(intent)
         }
         read(ContextCompat.registerReceiver(context, receiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED), ContextCompat.RECEIVER_NOT_EXPORTED))
-        onDispose { runCatching { context.unregisterReceiver(receiver) } }
+        onStopOrDispose { runCatching { context.unregisterReceiver(receiver) } }
     }
     return state
 }

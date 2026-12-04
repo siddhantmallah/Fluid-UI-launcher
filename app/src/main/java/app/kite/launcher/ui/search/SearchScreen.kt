@@ -45,6 +45,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -68,6 +69,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.kite.launcher.AppItem
 import app.kite.launcher.LauncherViewModel
+import app.kite.launcher.data.ProfileKind
 import app.kite.launcher.data.Settings
 import app.kite.launcher.kite
 import app.kite.launcher.search.ContactHit
@@ -105,14 +107,26 @@ fun SearchScreen(
 ) {
     val context = LocalContext.current
     val kite = context.kite
-    val apps by vm.visibleApps.collectAsStateWithLifecycle()
+    val allApps by vm.visibleApps.collectAsStateWithLifecycle()
+    val profiles by vm.profiles.collectAsStateWithLifecycle()
+    // A locked Private Space stays invisible: its apps and shortcuts only come up in search while it's unlocked.
+    val privateUsers = remember(profiles) { profiles.filter { it.kind == ProfileKind.Private }.map { it.user }.toSet() }
+    val privateLocked = remember(profiles) { profiles.any { it.kind == ProfileKind.Private && it.quiet } }
+    val apps = remember(allApps, privateLocked) {
+        if (privateLocked) allApps.filter { it.entry.profile != ProfileKind.Private } else allApps
+    }
+    // Fluid AI never sees Private Space apps, not even their names.
+    val aiApps = remember(allApps) { allApps.filter { it.entry.profile != ProfileKind.Private } }
     val suggestions by vm.suggestions.collectAsStateWithLifecycle()
     val userData by vm.userData.collectAsStateWithLifecycle()
     var query by rememberSaveable { mutableStateOf("") }
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
 
-    val shortcuts by produceState(emptyList<ShortcutInfo>()) { value = kite.apps.allShortcuts() }
+    val allShortcuts by produceState(emptyList<ShortcutInfo>()) { value = kite.apps.allShortcuts() }
+    val shortcuts = remember(allShortcuts, privateLocked, privateUsers) {
+        if (privateLocked) allShortcuts.filter { it.userHandle !in privateUsers } else allShortcuts
+    }
     val contactsOn = settings.searchContacts && ContactsSearch.hasPermission(context)
     val contacts by produceState(emptyList<ContactHit>(), query, contactsOn) {
         value = if (!contactsOn || query.trim().length < 2) {
@@ -147,7 +161,7 @@ fun SearchScreen(
         val q = query.trim()
         if (!aiReady || results.actions.isNotEmpty() || commandActions.isNotEmpty() || q.split(' ').size < 3 || looksLikeQuestion) return@produceState
         delay(650) // wait until typing pauses
-        val intent = KiteAI.understand(q, apps.map { it.label }) ?: return@produceState
+        val intent = KiteAI.understand(q, aiApps.map { it.label }) ?: return@produceState
         value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { aiQuickAction(context, intent, apps, settings, onLaunch) }
     }
 
@@ -166,15 +180,23 @@ fun SearchScreen(
         }
     }
 
+    // Enter runs whatever is at the top right now. The search field can keep an older copy of this function (it's
+    // passed as a reference, which Compose may treat as unchanged), so it reads the latest results through these
+    // instead of the values captured when the screen first opened, which made Enter web-search nearly everything.
+    val latestResults by rememberUpdatedState(results)
+    val latestEngine by rememberUpdatedState(settings.webEngine)
     fun runFirst() {
         val q = query.trim()
+        val results = latestResults
         when {
             q.isEmpty() -> Unit
             commandActions.isNotEmpty() -> commandActions.first().run(context)
             results.apps.isNotEmpty() -> onLaunch(results.apps.first(), null)
-            results.actions.isNotEmpty() -> results.actions.first().run(context)
+            // Sums before actions: "10000-2500" also reads as a phone number, and Enter used to dial it. Dialing
+            // stays one tap away on the Call row; Enter only ever copies the answer.
             results.calculation != null -> SystemActions.copy(context, results.calculation.result)
-            else -> SystemActions.webSearch(context, q, settings.webEngine)
+            results.actions.isNotEmpty() -> results.actions.first().run(context)
+            else -> SystemActions.webSearch(context, q, latestEngine)
         }
     }
 

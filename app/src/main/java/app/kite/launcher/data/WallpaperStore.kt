@@ -298,7 +298,7 @@ object WallpaperStore {
         // Enough pixels to cover the screen 1.3× wide (room to pan) and 1.12× tall (room to zoom).
         fun coverScale(w: Int, h: Int) = max(screenW * 1.3f / w, screenH * 1.12f / h)
         val decoded = runCatching { decode(context, uri, ::coverScale) }
-            .onFailure { android.util.Log.w("Kite", "Moving wallpaper: can't decode $uri", it) }
+            .onFailure { android.util.Log.w("Kite", "Moving wallpaper: can't decode the picked image", it) }
             .getOrNull() ?: return null
         var scale = coverScale(decoded.width, decoded.height)
         // Keep within what the GPU and WallpaperManager handle comfortably, without distorting the picture.

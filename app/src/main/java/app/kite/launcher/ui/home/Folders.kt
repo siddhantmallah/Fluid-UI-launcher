@@ -11,6 +11,7 @@ import android.content.pm.ShortcutInfo
 import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -290,6 +291,7 @@ fun FolderPopup(
     onAppDragStart: ((AppItem, Offset, Size) -> Unit)? = null,
     onAppDrag: (Offset) -> Unit = {},
     onAppDragEnd: () -> Unit = {},
+    reveal: Animatable<Float, AnimationVector1D>? = null,
 ) {
     var name by remember(key) { mutableStateOf(title) }
     // Long-press and move an app to drag it out: the panel melts away (but stays composed, so the drag keeps
@@ -297,11 +299,16 @@ fun FolderPopup(
     var draggingOut by remember(key) { mutableStateOf(false) }
     val shown by androidx.compose.animation.core.animateFloatAsState(if (draggingOut) 0f else 1f, tween(160), label = "folderOut")
     val fluid = LocalFluid.current
-    val liquid = fluid && gooSupported && origin != null
-    val progress = remember(key) { Animatable(0f) }
+    val reduced = app.kite.launcher.ui.components.rememberReducedMotion()
+    // 0 = shut (the folder icon), 1 = open. The caller can share it, so the wallpaper blur follows the panel.
+    val own = remember(key) { Animatable(0f) }
+    val progress = reveal ?: own
     val scope = rememberCoroutineScope()
     var closing by remember(key) { mutableStateOf(false) }
-    LaunchedEffect(key) { progress.animateTo(1f, spring(dampingRatio = 0.7f, stiffness = 240f)) }
+    LaunchedEffect(key) {
+        progress.snapTo(0f)
+        if (reduced) progress.snapTo(1f) else progress.animateTo(1f, FolderOpenSpring)
+    }
     val focus = LocalFocusManager.current
     fun close() {
         if (closing) return
@@ -309,7 +316,8 @@ fun FolderPopup(
         focus.clearFocus()
         if (onRename != null && name.trim() != title && name.isNotBlank()) onRename(name)
         scope.launch {
-            progress.animateTo(0f, tween(190))
+            // Back into the icon on the same path it came out on, a little quicker.
+            if (reduced) progress.snapTo(0f) else progress.animateTo(0f, FolderCloseSpring)
             onDismiss()
         }
     }
@@ -362,47 +370,58 @@ fun FolderPopup(
         )
 
         val glass = cs.surfaceContainer
-        if (liquid && Build.VERSION.SDK_INT >= 31) {
-            // The folder icon swells and pours out into the panel, joined by a gooey neck.
-            val from = origin!!
-            val blur = with(density) { 14.dp.toPx() }
-            val corner = with(density) { 34.dp.toPx() }
-            Canvas(Modifier.fillMaxSize().graphicsLayer { renderEffect = gooEffect(blur) }) {
-                val p = progress.value
-                val r = max(from.width, from.height) * 0.55f
-                drawCircle(glass, radius = r * (1f - 0.4f * p.coerceIn(0f, 1f)), center = from.center)
-                val rect = Rect(
-                    lerp(from.left, final.left, p),
-                    lerp(from.top, final.top, p),
-                    lerp(from.right, final.right, p),
-                    lerp(from.bottom, final.bottom, p),
-                )
-                drawRoundRect(glass, rect.topLeft, Size(rect.width.coerceAtLeast(1f), rect.height.coerceAtLeast(1f)), CornerRadius(lerp(r, corner, p.coerceIn(0f, 1f))))
-            }
-        }
-
+        val panelShape = RoundedCornerShape(34.dp)
+        val cornerPx = with(density) { 34.dp.toPx() }
+        val from = origin?.takeIf { it.width > 1f && it.height > 1f }
+        // A container transform, all on the GPU: the panel is laid out once at its final size and only its layer
+        // moves, scales and is clipped. Opening, it starts as exactly the folder icon (same box, same corners)
+        // and grows into the panel; closing, it shrinks back into the icon. Nothing is re-measured or
+        // re-blurred per frame, which is what made the old liquid version stutter.
         Box(
             Modifier
                 .offset { IntOffset(final.left.roundToInt(), final.top.roundToInt()) }
                 .width(width)
                 .height(height)
                 .graphicsLayer {
-                    if (!liquid) {
-                        val p = progress.value
-                        scaleX = 0.84f + 0.16f * p
-                        scaleY = 0.84f + 0.16f * p
-                        alpha = p.coerceIn(0f, 1f)
+                    val p = progress.value
+                    val q = p.coerceIn(0f, 1f)
+                    if (from != null) {
+                        // Scaled so the icon's box fits inside the panel, then clipped down to exactly that box.
+                        val s0 = maxOf(from.width / wPx, from.height / hPx).coerceIn(0.05f, 1f)
+                        val scale = lerp(s0, 1f, p)
+                        scaleX = scale
+                        scaleY = scale
+                        translationX = lerp(from.center.x, final.center.x, q) - final.center.x
+                        translationY = lerp(from.center.y, final.center.y, q) - final.center.y
+                        val clipW = lerp(from.width / s0, wPx, q)
+                        val clipH = lerp(from.height / s0, hPx, q)
+                        val r = lerp(minOf(from.width, from.height) * 0.34f / s0, cornerPx, q).coerceAtMost(minOf(clipW, clipH) / 2f)
+                        shape = RevealShape(clipW, clipH, r)
+                        // Melt into the icon underneath at the very start and end, instead of a pale square popping.
+                        alpha = (p / 0.18f).coerceIn(0f, 1f)
                     } else {
-                        alpha = ((progress.value - 0.45f) / 0.45f).coerceIn(0f, 1f)
+                        val scale = 0.9f + 0.1f * p
+                        scaleX = scale
+                        scaleY = scale
+                        alpha = q
+                        shape = panelShape
                     }
+                    clip = true
                 }
-                .clip(RoundedCornerShape(34.dp))
                 // Solid enough that the drawer's icons and labels behind don't show through.
-                .then(if (liquid) Modifier else Modifier.background(if (fluid) glass.copy(alpha = 0.97f) else glass))
-                .then(if (fluid) Modifier.liquidGlass(RoundedCornerShape(34.dp), fill = 0.04f, rim = 0.55f) else Modifier)
+                .background(if (fluid) glass.copy(alpha = 0.97f) else glass)
+                .then(if (fluid) Modifier.liquidGlass(panelShape, fill = 0.04f, rim = 0.55f, lens = false, shadow = false) else Modifier)
                 .clickable(noRipple, null) { },
         ) {
-            Column(Modifier.padding(horizontal = 12.dp, vertical = 14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Column(
+                Modifier
+                    .graphicsLayer {
+                        // The icons and title arrive once the panel has mostly grown, and leave first on the way back.
+                        alpha = if (from == null) 1f else ((progress.value - 0.35f) / 0.45f).coerceIn(0f, 1f)
+                    }
+                    .padding(horizontal = 12.dp, vertical = 14.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
                 // Title pill — tap to rename.
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -444,20 +463,7 @@ fun FolderPopup(
                             val centred = rowsCount == 1 && row.size < columns
                             if (centred) Spacer(Modifier.weight((columns - row.size) / 2f))
                             row.forEachIndexed { i, app ->
-                                val index = rowIndex * columns + i
-                                Box(
-                                    Modifier
-                                        .weight(1f)
-                                        .graphicsLayer {
-                                            // Icons pop in one after another as the panel opens. The step shrinks for big
-                                            // folders so the last icon still lands fully opaque.
-                                            val step = minOf(0.04f, 0.2f / apps.size.coerceAtLeast(1))
-                                            val local = ((progress.value - 0.4f - index * step) / 0.4f).coerceIn(0f, 1f)
-                                            alpha = local
-                                            scaleX = 0.6f + 0.4f * local
-                                            scaleY = 0.6f + 0.4f * local
-                                        },
-                                ) {
+                                Box(Modifier.weight(1f)) {
                                     AppTile(
                                         app = app,
                                         iconSize = iconSize,
@@ -503,6 +509,18 @@ fun FolderPopup(
                 footer?.invoke()
             }
         }
+    }
+}
+
+private val FolderOpenSpring = spring<Float>(dampingRatio = 0.86f, stiffness = 420f)
+private val FolderCloseSpring = spring<Float>(dampingRatio = 1f, stiffness = 650f)
+
+/** The visible part of an opening folder: a [w]×[h] rounded box centred in the panel. */
+private class RevealShape(private val w: Float, private val h: Float, private val r: Float) : androidx.compose.ui.graphics.Shape {
+    override fun createOutline(size: Size, layoutDirection: androidx.compose.ui.unit.LayoutDirection, density: androidx.compose.ui.unit.Density): androidx.compose.ui.graphics.Outline {
+        val left = (size.width - w) / 2f
+        val top = (size.height - h) / 2f
+        return androidx.compose.ui.graphics.Outline.Rounded(androidx.compose.ui.geometry.RoundRect(left, top, left + w, top + h, CornerRadius(r)))
     }
 }
 

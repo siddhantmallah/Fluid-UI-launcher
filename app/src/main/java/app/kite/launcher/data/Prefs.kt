@@ -18,7 +18,18 @@ import kotlinx.coroutines.flow.map
 /** Names of the context homes, in the order Settings lists them. */
 val CONTEXTS = listOf("Morning", "Work", "Evening", "Weekend")
 
-private val Context.kiteStore: DataStore<Preferences> by preferencesDataStore(name = "kite")
+/*
+ * A damaged settings file (a crash mid-write, a full disk) used to throw on every read, so the launcher
+ * crash-looped and the phone had no home screen. Start over from defaults instead: setup and the home
+ * layout rebuild themselves, and Settings › Backup can bring the rest back.
+ */
+private val Context.kiteStore: DataStore<Preferences> by preferencesDataStore(
+    name = "kite",
+    corruptionHandler = androidx.datastore.core.handlers.ReplaceFileCorruptionHandler { e ->
+        android.util.Log.w("Kite", "Settings file was damaged; starting from defaults", e)
+        androidx.datastore.preferences.core.emptyPreferences()
+    },
+)
 
 enum class ThemeMode(val label: String) { System("Auto"), Light("Light"), Dark("Dark") }
 
@@ -78,8 +89,8 @@ data class Settings(
     val glassAmount: Float = 0.6f,
     val iconTone: IconTone = IconTone.Light,
     val themeAllIcons: Boolean = false,
-    val motionSensors: Boolean = true,
-    val dockSuggestions: Boolean = true,
+    val motionSensors: Boolean = false,
+    val dockSuggestions: Boolean = false,
     val weather: Boolean = false,
     val calendarEvents: Boolean = false,
     val nowPlaying: Boolean = true,
@@ -95,9 +106,9 @@ data class Settings(
     val drawerSuggestions: Boolean = true,
     val allowRotation: Boolean = false,
     val fluidDesign: Boolean = true,
-    val autoGroups: Boolean = true,
+    val autoGroups: Boolean = false,
     val aiEnabled: Boolean = true,
-    val swipeDown: SwipeDownAction = SwipeDownAction.Search,
+    val swipeDown: SwipeDownAction = SwipeDownAction.Notifications,
     val doubleTapLock: Boolean = false,
     val searchContacts: Boolean = false,
     val showSuggestions: Boolean = true,
@@ -173,6 +184,12 @@ object Keys {
     val iconTone = stringPreferencesKey("icon_tone")
     val iconOverrides = stringSetPreferencesKey("icon_overrides")
     val themeAllIcons = booleanPreferencesKey("theme_all_icons")
+    /**
+     * Which set of defaults applies to settings you never changed. Pinned once per install: true for
+     * installs from 1.4.0 on (the calm set: no tilt, no dock suggestions, no AI groups, swipe down for
+     * notifications, no drawer buddy); false for people who updated, so their phone keeps behaving as before.
+     */
+    val calmDefaults = booleanPreferencesKey("calm_defaults")
     val motionSensors = booleanPreferencesKey("motion_sensors")
     val dockSuggestions = booleanPreferencesKey("dock_suggestions")
     val weather = booleanPreferencesKey("glance_weather")
@@ -219,6 +236,21 @@ object Keys {
     val blockedSuggestions = stringSetPreferencesKey("blocked_suggestions")
     val renamed = stringSetPreferencesKey("renamed")
     val stats = stringSetPreferencesKey("stats")
+
+    /**
+     * What Settings › Reset settings clears. Not here on purpose: the grid size (shrinking it would squeeze
+     * the home screen), addresses, places, the home Wi-Fi, work-hours times, custom icons, drawer groups and
+     * context homes, which are things you typed or arranged rather than switches.
+     */
+    val resettable: List<Preferences.Key<*>> by lazy {
+        listOf(
+            themeMode, dynamicColor, themedIcons, iconSize, drawerColumns, homeLabels, showSearchBar, searchBarStyle,
+            iconPack, iconShape, iconLook, liquidGlass, drawerCategories, quietMode, volumeStyle, glassAmount, iconTone,
+            themeAllIcons, motionSensors, dockSuggestions, weather, calendarEvents, nowPlaying, travelTimes, dotStyle,
+            autoAddApps, drawerSuggestions, allowRotation, fluidDesign, autoGroups, aiEnabled, swipeDown, doubleTapLock,
+            searchContacts, showSuggestions, webEngine, linuxMode, chargingGlow, contrastIcons, todayDigest, clockStyle,
+        )
+    }
 }
 
 private inline fun <reified T : Enum<T>> String?.toEnum(default: T): T =
@@ -231,6 +263,7 @@ class Prefs(context: Context) {
     private val freshInstall by lazy { app.kite.launcher.ui.setup.SetupGate.isFreshInstall(context) }
 
     val settings: Flow<Settings> = store.data.map { p ->
+        val calm = p[Keys.calmDefaults] ?: freshInstall
         Settings(
             themeMode = p[Keys.themeMode].toEnum(ThemeMode.System),
             dynamicColor = p[Keys.dynamicColor] ?: true,
@@ -258,8 +291,8 @@ class Prefs(context: Context) {
             glassAmount = (p[Keys.glassAmount] ?: 0.6f).coerceIn(0f, 1f),
             iconTone = p[Keys.iconTone].toEnum(IconTone.Light),
             themeAllIcons = p[Keys.themeAllIcons] ?: false,
-            motionSensors = p[Keys.motionSensors] ?: true,
-            dockSuggestions = p[Keys.dockSuggestions] ?: true,
+            motionSensors = p[Keys.motionSensors] ?: !calm,
+            dockSuggestions = p[Keys.dockSuggestions] ?: !calm,
             weather = p[Keys.weather] ?: false,
             calendarEvents = p[Keys.calendarEvents] ?: false,
             nowPlaying = p[Keys.nowPlaying] ?: true,
@@ -274,9 +307,9 @@ class Prefs(context: Context) {
             drawerSuggestions = p[Keys.drawerSuggestions] ?: true,
             allowRotation = p[Keys.allowRotation] ?: false,
             fluidDesign = p[Keys.fluidDesign] ?: true,
-            autoGroups = p[Keys.autoGroups] ?: true,
+            autoGroups = p[Keys.autoGroups] ?: !calm,
             aiEnabled = p[Keys.aiEnabled] ?: true,
-            swipeDown = p[Keys.swipeDown].toEnum(SwipeDownAction.Search),
+            swipeDown = p[Keys.swipeDown].toEnum(if (calm) SwipeDownAction.Notifications else SwipeDownAction.Search),
             doubleTapLock = p[Keys.doubleTapLock] ?: false,
             searchContacts = p[Keys.searchContacts] ?: false,
             showSuggestions = p[Keys.showSuggestions] ?: true,
@@ -325,6 +358,27 @@ class Prefs(context: Context) {
 
     suspend fun flag(key: Preferences.Key<Boolean>): Boolean = store.data.first()[key] ?: false
 
+    /** Calm defaults for this install? See [Keys.calmDefaults]. */
+    suspend fun calmDefaults(): Boolean = store.data.first()[Keys.calmDefaults] ?: freshInstall
+
+    /** Pins [Keys.calmDefaults] the first time this version runs, before "fresh install" stops being knowable. */
+    suspend fun pinDefaultsProfile() {
+        if (store.data.first()[Keys.calmDefaults] != null) return
+        val calm = freshInstall
+        store.edit { if (it[Keys.calmDefaults] == null) it[Keys.calmDefaults] = calm }
+    }
+
+    /**
+     * Settings › Reset settings: every look-and-feel and behaviour switch goes back to the calm defaults.
+     * Home layout, folders, widgets, hidden / locked / renamed apps, addresses and usage history are kept.
+     */
+    suspend fun resetSettings(extra: Collection<Preferences.Key<*>> = emptyList()) {
+        store.edit { p ->
+            (Keys.resettable + extra).forEach { p.remove(it) }
+            p[Keys.calmDefaults] = true
+        }
+    }
+
     suspend fun <T> value(key: Preferences.Key<T>): T? = store.data.first()[key]
 
     suspend fun <T> put(key: Preferences.Key<T>, value: T) {
@@ -359,7 +413,7 @@ class Prefs(context: Context) {
             }
             p[Keys.drawerGroups] = transform(current)
                 .filter { it.keys.isNotEmpty() }
-                .joinToString("\n") { g -> (listOf(g.id, g.name.replace(REF_SEP, ' ').replace('\n', ' ')) + g.keys).joinToString(REF_SEP.toString()) }
+                .joinToString("\n") { g -> (listOf(g.id, storableName(g.name)) + g.keys).joinToString(REF_SEP.toString()) }
         }
     }
 

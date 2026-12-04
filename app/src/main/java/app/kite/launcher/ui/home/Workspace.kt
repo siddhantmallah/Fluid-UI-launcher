@@ -68,6 +68,7 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
@@ -201,6 +202,7 @@ fun Workspace(
         val cellWpx = with(density) { cellW.toPx() }
         val cellHpx = with(density) { cellH.toPx() }
         val unfurl = LocalUnfurl.current
+        val homeHidden = app.kite.launcher.ui.fluid.LocalHomeHidden.current
 
         // Uninstalled apps dissolve into droplets instead of just vanishing.
         val context = LocalContext.current
@@ -250,11 +252,15 @@ fun Workspace(
             } ?: androidx.compose.foundation.layout.PaddingValues(0.dp),
         ) { page ->
           androidx.compose.runtime.DisposableEffect(page) { onDispose { geometry.pageLefts.remove(page) } }
-          Box(Modifier.fillMaxSize().onGloballyPositioned { geometry.pageLefts[page] = it.boundsInRoot().left }) {
+          // The page's real left edge, even scrolled off screen: boundsInRoot() is cut to the screen, so a page
+          // fully off to the left read as starting at 0 like the one in view, and a drop after flipping pages
+          // landed back on the first page.
+          Box(Modifier.fillMaxSize().onGloballyPositioned { geometry.pageLefts[page] = it.positionInRoot().x }) {
             val pageItems = items.filter { it.item.page == page }
-            // Live widgets (otter, system health) only animate and sample while their page is (partly) on screen.
-            val pageShown by remember(page) {
-                derivedStateOf { kotlin.math.abs(pager.currentPage + pager.currentPageOffsetFraction - page) < 0.999f }
+            // Live widgets (otter, system health) only animate and sample while their page is (partly) on screen,
+            // and not while the drawer or search covers the whole home screen.
+            val pageShown by remember(page, homeHidden) {
+                derivedStateOf { kotlin.math.abs(pager.currentPage + pager.currentPageOffsetFraction - page) < 0.999f && !homeHidden() }
             }
             pageItems.forEach { placed ->
             val item = placed.item.clampTo(cols, rows)

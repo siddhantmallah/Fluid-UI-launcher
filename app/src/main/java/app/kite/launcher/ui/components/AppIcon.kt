@@ -97,6 +97,8 @@ fun AppIcon(entry: AppEntry, size: Dp, themed: Boolean, modifier: Modifier = Mod
     val style = rememberIconStyle(themed)
     val override = LocalIconOverrides.current[entry.key]
     val bitmap by produceState(repo.cachedIcon(entry, px, style, override), entry.key, entry.info, px, style, override) {
+        // Cold start: show last run's icon from disk at once; the fresh render below always replaces it.
+        if (value == null) repo.savedIcon(entry, px, style, override)?.let { value = it }
         value = repo.icon(entry, px, style, override)
     }
     IconImage(bitmap, size, modifier)

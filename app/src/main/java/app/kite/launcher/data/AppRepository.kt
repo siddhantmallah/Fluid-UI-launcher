@@ -28,6 +28,7 @@ import android.provider.MediaStore
 import android.util.LruCache
 import androidx.annotation.RequiresApi
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.drawable.toBitmap
@@ -99,6 +100,15 @@ class AppRepository(private val context: Context) {
 
     @Volatile private var shortcutCache: List<ShortcutInfo>? = null
 
+    /** Last-known labels and icons on disk: a head start for cold starts, always replaced by fresh ones. */
+    private val disk = DiskCache(context)
+
+    /** The labels as last saved to [disk] (null: not read yet, i.e. the first load of this process). */
+    private var savedLabels: Map<String, DiskCache.Label>? = null
+
+    /** Icons shown from [disk] while their fresh render runs, so an unchanged render isn't written again. */
+    private val diskShown = java.util.concurrent.ConcurrentHashMap<String, Bitmap>()
+
     private val iconCache = object : LruCache<String, ImageBitmap>(
         (Runtime.getRuntime().maxMemory() / 8).coerceAtMost(48L * 1024 * 1024).toInt(),
     ) {
@@ -167,24 +177,71 @@ class AppRepository(private val context: Context) {
         }
         val kinds = profiles.associate { it.user to it.kind }
         val selfHome = ComponentName(context, MainActivity::class.java)
-        val list = users.flatMap { user ->
+        val found = users.flatMap { user ->
             launcherApps.getActivityList(null, user).mapNotNull { info ->
                 val cn = info.componentName
-                if (cn == selfHome) return@mapNotNull null
-                AppEntry(
-                    key = keyOf(cn, user),
-                    component = cn,
-                    user = user,
-                    label = info.label?.toString()?.trim().orEmpty().ifEmpty { cn.packageName },
-                    profile = kinds[user] ?: ProfileKind.Work,
-                    canUninstall = info.applicationInfo.flags and ApplicationInfo.FLAG_SYSTEM == 0,
-                    info = info,
-                )
+                if (cn == selfHome) null else Triple(keyOf(cn, user), user, info)
             }
         }
+        fun entry(key: String, user: UserHandle, info: LauncherActivityInfo, label: String) = AppEntry(
+            key = key,
+            component = info.componentName,
+            user = user,
+            label = label,
+            profile = kinds[user] ?: ProfileKind.Work,
+            canUninstall = info.applicationInfo.flags and ApplicationInfo.FLAG_SYSTEM == 0,
+            info = info,
+        )
         val collator = Collator.getInstance()
         _profiles.value = profiles.sortedBy { it.kind.ordinal }
+
+        val locale = context.resources.configuration.locales.toLanguageTags()
+        val fresh = HashMap<String, String>(found.size * 2)
+        // Loading a label opens the app's resources, the slow part of a cold start. On the first load of a run,
+        // show the labels saved last time straight away (same app build and language only); the fresh ones below
+        // then replace them, so a stale one is only ever on screen for a moment.
+        if (savedLabels == null) {
+            val saved = disk.readLabels(locale).also { savedLabels = it }
+            if (saved.isNotEmpty()) {
+                var hits = 0
+                val quick = found.map { (key, user, info) ->
+                    val label = saved[key]?.takeIf { it.stamp == stampOf(info) }?.label?.also { hits++ }
+                        ?: labelOf(info).also { fresh[key] = it }
+                    entry(key, user, info, label)
+                }
+                if (hits > 0) _apps.value = quick.sortedWith(compareBy(collator) { it.label })
+            }
+        }
+        val list = found.map { (key, user, info) -> entry(key, user, info, fresh[key] ?: labelOf(info)) }
         _apps.value = list.sortedWith(compareBy(collator) { it.label })
+
+        // Save for next time when anything changed. Private Space apps never leave memory.
+        val next = list.filter { it.profile != ProfileKind.Private }.associate { it.key to DiskCache.Label(stampOf(it.info), it.label) }
+        if (next.isNotEmpty() && next != savedLabels) {
+            disk.writeLabels(locale, next)
+            savedLabels = next
+        }
+    }
+
+    private fun labelOf(info: LauncherActivityInfo): String =
+        info.label?.toString()?.trim().orEmpty().ifEmpty { info.componentName.packageName }
+
+    /** Changes whenever the app is updated (its APK moves to a new folder), so saved labels and icons expire. */
+    private fun stampOf(info: LauncherActivityInfo): String = info.applicationInfo.sourceDir.orEmpty()
+
+    /**
+     * True when the app behind a home-screen [key] is gone for good: uninstalled, or its launcher activity removed
+     * or disabled, in a profile that's unlocked right now. Apps in a paused work profile, a locked Private Space,
+     * a profile still locked after a restart, or a profile Android doesn't show us are never "gone": they come
+     * back when it opens, and their icons must still be there. Call off the main thread.
+     */
+    fun isGone(key: String): Boolean {
+        val cn = ComponentName.unflattenFromString(key.substringBeforeLast('#')) ?: return false
+        val serial = key.substringAfterLast('#', "").toLongOrNull() ?: return false
+        val user = runCatching { userManager.getUserForSerialNumber(serial) }.getOrNull() ?: return false
+        if (user != Process.myUserHandle() && runCatching { userManager.isQuietModeEnabled(user) }.getOrDefault(true)) return false
+        if (!runCatching { userManager.isUserUnlocked(user) }.getOrDefault(false)) return false
+        return runCatching { !launcherApps.isActivityEnabled(cn, user) }.getOrDefault(false)
     }
 
     private fun keyOf(cn: ComponentName, user: UserHandle) =
@@ -345,8 +402,42 @@ class AppRepository(private val context: Context) {
     suspend fun icon(app: AppEntry, sizePx: Int, style: IconStyle, override: String? = null): ImageBitmap = withContext(Dispatchers.IO) {
         val key = iconKey(app, sizePx, style, override)
         iconCache.get(key)?.let { return@withContext it }
-        renderIcon(app, sizePx, style, override).also { iconCache.put(key, it) }
+        renderIcon(app, sizePx, style, override).also {
+            iconCache.put(key, it)
+            if (diskable(app, style)) saveIcon(app, key, it)
+        }
     }
+
+    /**
+     * The icon as rendered on an earlier run, for a cold start to show while [icon] renders it fresh (which
+     * then replaces it). Null when it was never saved, is unreadable, or the app was updated since.
+     */
+    suspend fun savedIcon(app: AppEntry, sizePx: Int, style: IconStyle, override: String? = null): ImageBitmap? = withContext(Dispatchers.IO) {
+        if (!diskable(app, style)) return@withContext null
+        val key = iconKey(app, sizePx, style, override)
+        iconCache.get(key)?.let { return@withContext it }
+        val bitmap = disk.readIcon(diskKey(app, key), sizePx) ?: return@withContext null
+        if (diskShown.size > 1000) diskShown.clear()
+        diskShown[key] = bitmap
+        bitmap.asImageBitmap()
+    }
+
+    /** Saves a fresh render unless the copy on disk (shown a moment ago) already looks the same. */
+    private fun saveIcon(app: AppEntry, key: String, icon: ImageBitmap) {
+        val bitmap = icon.asAndroidBitmap()
+        val shown = diskShown.remove(key)
+        if (shown != null && DiskCache.sameIcon(bitmap, shown)) return
+        disk.writeIcon(diskKey(app, key), bitmap)
+    }
+
+    /**
+     * Icon-pack icons skip the disk (a pack update wouldn't expire them), and so does Private Space, whose
+     * apps must not be readable from Kite's files while it's locked.
+     */
+    private fun diskable(app: AppEntry, style: IconStyle) = style.pack.isEmpty() && app.profile != ProfileKind.Private
+
+    private fun diskKey(app: AppEntry, key: String) =
+        "$key|${stampOf(app.info)}|${context.resources.displayMetrics.densityDpi}"
 
     private fun iconKey(app: AppEntry, sizePx: Int, style: IconStyle, override: String?) =
         "${app.key}|$sizePx|${if (style.themed) "${style.background}:${style.foreground}:${style.themeAll}" else "n"}|${style.pack}|${style.shape}|${style.look}|${style.dark}|$override"

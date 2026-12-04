@@ -2,6 +2,7 @@ package app.kite.launcher.ui.fluid
 
 import androidx.compose.foundation.border
 import androidx.compose.material.icons.rounded.Add
+import app.kite.launcher.data.ProfileKind
 import app.kite.launcher.ai.KiteAI
 import androidx.compose.material.icons.outlined.AutoAwesome
 import android.content.pm.ShortcutInfo
@@ -114,7 +115,8 @@ fun LiquidAppMenu(
     val notifications = appNotifications.take(2)
     // Fluid AI: two or more notifications get a one-line on-device digest at the top.
     val aiStatus by KiteAI.status.collectAsStateWithLifecycle()
-    val showDigest = appNotifications.size >= 2 && aiStatus == KiteAI.Status.Ready
+    // Private Space apps never go into an AI prompt: their notifications show as they are, without the digest.
+    val showDigest = appNotifications.size >= 2 && aiStatus == KiteAI.Status.Ready && app.entry.profile != ProfileKind.Private
     val digest by produceState<String?>(null, showDigest, appNotifications.map { it.key }) {
         value = if (showDigest) {
             KiteAI.summarizeNotifications(app.label, appNotifications.take(8).map { listOfNotNull(it.title, it.text).joinToString(": ") })

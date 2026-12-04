@@ -27,15 +27,15 @@ object BuddyKeys {
     /** Which buddy you picked (a [Buddy] name). */
     val buddy = stringPreferencesKey("buddy_character")
     /**
-     * The buddy hanging from the camera in the app drawer. Stored inverted ("off") so a missing key means on.
-     * (Same key the old drawer buddy used, so the switch carries over.)
+     * The buddy hanging from the camera in the app drawer. Stored inverted ("off"); a missing key follows
+     * [app.kite.launcher.data.Keys.calmDefaults]. (Same key the old drawer buddy used, so the switch carries over.)
      */
     val drawerBuddyOff = booleanPreferencesKey("drip_drawer_buddy_off")
 }
 
 /** The buddy switches, cached in memory so the drawer, the widget, setup and Settings agree instantly. */
 object BuddySettings {
-    private val drawer = mutableStateOf(true)
+    private val drawer = mutableStateOf(false)
     private val chosen = mutableStateOf(Buddy.Mika)
     private var loaded = false
     private val io = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -45,7 +45,8 @@ object BuddySettings {
 
     suspend fun load(context: Context) {
         val prefs = context.kite.prefs
-        drawer.value = !prefs.flag(BuddyKeys.drawerBuddyOff)
+        // Never switched: on for people who updated (they had it), off for calm-default installs.
+        drawer.value = prefs.value(BuddyKeys.drawerBuddyOff)?.not() ?: !prefs.calmDefaults()
         chosen.value = prefs.value(BuddyKeys.buddy)?.let { n -> Buddy.entries.firstOrNull { it.name == n } } ?: Buddy.Mika
         loaded = true
     }
@@ -72,7 +73,7 @@ private fun EnsureBuddyLoaded() {
     LaunchedEffect(Unit) { if (!BuddySettings.isLoaded) BuddySettings.load(context) }
 }
 
-/** Whether the buddy hangs from the camera in the app drawer (default on). */
+/** Whether the buddy hangs from the camera in the app drawer (off on calm-default installs). */
 @Composable
 fun rememberDrawerBuddy(): Boolean {
     EnsureBuddyLoaded()

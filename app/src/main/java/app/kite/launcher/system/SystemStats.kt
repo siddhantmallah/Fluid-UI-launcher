@@ -153,11 +153,15 @@ object SystemStats {
             }
             val sticky = app.registerReceiver(receiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
             sticky?.let { trySend(readBattery(app, it)) }
-            // Android's time-to-full estimate changes without a broadcast; refresh it while charging.
+            // Android's time-to-full estimate changes without a broadcast; refresh it while charging. Unplugged,
+            // the broadcast covers everything shown, and a re-read would only change the current draw and
+            // recompose the buddy and the charging glow every 30 s for nothing.
             val ticker = launch {
                 while (true) {
                     delay(30_000)
-                    app.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))?.let { trySend(readBattery(app, it)) }
+                    val now = app.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) ?: continue
+                    val reading = readBattery(app, now)
+                    if (reading.charging) trySend(reading)
                 }
             }
             awaitClose {

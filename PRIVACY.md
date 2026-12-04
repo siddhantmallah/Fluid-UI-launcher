@@ -1,6 +1,6 @@
 # Fluid AI Launcher — Privacy Policy
 
-_Last updated: 3 December 2026_
+_Last updated: 4 December 2026_
 
 Fluid AI Launcher ("the app") is a home screen (launcher) for Android. It is built to work on your phone:
 it has **no accounts, no ads, no analytics and no tracking**, and the developer does not collect,
@@ -25,6 +25,14 @@ sent over the internet.
 
 - **Weather** (At a Glance): your approximate location (latitude/longitude, rounded) is sent to
   [Open-Meteo](https://open-meteo.com/) to get the forecast. No identifier is sent.
+- **UV index and air quality** (Today card, with weather on): the same rounded location (about 1 km) is
+  sent to Open-Meteo's forecast and [air-quality](https://open-meteo.com/en/docs/air-quality-api) APIs,
+  at most about every 30 minutes while the home screen is showing. No identifier is sent.
+- **Place name** (Today card, with weather or drive times on and location allowed): to show the area you
+  are in (for example "Koramangala, Bengaluru"), your rounded location (about 1 km) is turned into a place
+  name by Android's built-in geocoder. On most phones that geocoder is provided by Google Play services,
+  which may look the coordinates up online under Google's privacy policy. The name is kept on your phone
+  for a day; phones without a geocoder simply show no place name.
 - **Drive times** (At a Glance, if you add a place): the start and end coordinates are sent to the
   free OSRM routing service, or to TomTom if you add your own TomTom key. Turning an address into
   coordinates uses Android's built-in geocoder.
@@ -34,15 +42,28 @@ sent over the internet.
   (rounded to about 100 m) is sent with it. When you check the spot on the map, map tiles for that area
   come from [OpenStreetMap](https://www.openstreetmap.org/), and moving the pin sends its coordinates to
   Photon to look up the address there. The place you pick is saved only on your phone.
+- **Wallpaper photos** (Wallpaper & style, when you open the photo collection): the app asks
+  [Wikimedia Commons](https://commons.wikimedia.org/) for its picture-of-the-day and category lists and
+  downloads the previews and the photo you pick. Nothing about you is sent beyond what any web request
+  carries (your IP address and the app's name and version as the user agent).
+- **Terminal network tools** (Linux home style, only when you run them): `myip` sends one request to
+  [ipify](https://www.ipify.org/) (`api.ipify.org`, or `api64.ipify.org` with `-6`), which answers with
+  the public IP address the request came from. `ping`, `dig`, `curl`, `headers` and `tlscheck` contact
+  only the host you type, using your phone's own network and DNS.
+- **App updates**: the app asks Google Play, through Google Play's in-app updates service on your phone,
+  whether a newer version is available, and Play downloads and installs it when you agree. This exchange
+  is between your phone and Google Play and is covered by Google's privacy policy; the app sends nothing
+  of its own.
 - **Web search, Maps, Google Lens, Play Store**: when you choose these, the app opens the app or
   website you picked (for example your browser, Google Maps or the Google app) and hands it your
   search or photo. What happens next is covered by that service's own privacy policy.
 
-Updates come from Google Play; the app itself never downloads or installs anything.
+Updates come from Google Play; the app itself never downloads or installs app code.
 
 ## Permissions
 
-- **Location (approximate)** — weather, drive times and listing nearby places first in address search. Optional.
+- **Location (approximate)** — weather, UV and air quality, the place name on the Today card, drive times
+  and listing nearby places first in address search. Optional.
 - **Contacts, Calendar** — search results and your next event. Optional, off until you turn them on.
 - **Notification access** — dots, Now playing and summaries. Optional.
 - **Usage access** — smarter app suggestions. Optional.

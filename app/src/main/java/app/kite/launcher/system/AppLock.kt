@@ -36,6 +36,11 @@ import kotlinx.coroutines.launch
  * Locks are kept per app and profile as "package#userSerial", so every activity and shortcut of the app is covered.
  * Android only lets the phone's own lock screen guard apps everywhere; notifications and Recents can still open a
  * locked app, which Settings says plainly.
+ *
+ * With no screen lock on the phone there is nothing to check "it's you" against, so app lock is paused rather than
+ * pretending: locked apps open, with a note saying so (once per screen-on), Settings shows it as paused, and no new
+ * app can be locked until a screen lock is set. Blocking instead would protect nothing, since a lock can't be checked
+ * when it's removed either, and it would only shut you out of your own apps.
  */
 object AppLock {
     const val REQUEST_UNLOCK = 0x4B2
@@ -50,8 +55,10 @@ object AppLock {
     private var pending: ((Boolean) -> Unit)? = null
     private var userManager: UserManager? = null
     private var keyguard: KeyguardManager? = null
+    private var appContext: Context? = null
 
     fun start(app: Application, prefs: Prefs) {
+        appContext = app
         userManager = app.getSystemService(UserManager::class.java)
         keyguard = app.getSystemService(KeyguardManager::class.java)
         CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate).launch {
@@ -88,6 +95,9 @@ object AppLock {
 
     fun isLocked(packageName: String, user: UserHandle): Boolean = _locked.value.isNotEmpty() && isLocked(keyFor(packageName, user))
 
+    /** Locked and not unlocked since the screen last turned off: opening it now would ask first. */
+    fun needsUnlock(key: String): Boolean = key in _locked.value && key !in unlocked
+
     /** App lock needs a screen lock (PIN, pattern, password) to fall back on. */
     fun canLock(context: Context): Boolean =
         context.getSystemService(KeyguardManager::class.java)?.isDeviceSecure == true
@@ -100,9 +110,17 @@ object AppLock {
             open()
             return
         }
+        val ctx = appContext
+        if (ctx != null && !canLock(ctx)) {
+            // Paused (no screen lock): say so instead of quietly waving the app through, then let it open.
+            unlocked += key
+            android.widget.Toast.makeText(ctx, "App lock is paused — set a screen lock to guard $label", android.widget.Toast.LENGTH_LONG).show()
+            open()
+            return
+        }
         val activity = current?.get()?.takeUnless { it.isFinishing || it.isDestroyed }
         if (activity == null) {
-            android.util.Log.w(TAG, "No activity to show the unlock prompt for $key")
+            android.util.Log.w(TAG, "No activity to show the unlock prompt")
             return
         }
         authenticate(activity, "Unlock $label") { ok ->
@@ -121,7 +139,7 @@ object AppLock {
 
     /**
      * Shows the system unlock sheet: fingerprint or face, with your PIN, pattern or password as the fallback. With no
-     * screen lock set there is nothing to check against, so it lets you through.
+     * screen lock set there is nothing to check against, so it lets you through (app lock is paused then, see above).
      */
     fun authenticate(activity: Activity, title: String, onResult: (Boolean) -> Unit) {
         if (!canLock(activity)) {

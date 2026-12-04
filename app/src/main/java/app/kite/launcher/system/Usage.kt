@@ -29,9 +29,24 @@ object Usage {
         if (!SystemActions.start(context, specific)) SystemActions.start(context, Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
     }
 
-    /** Package → score, favouring apps used a lot and recently (last 3 days). Blocking: call off the main thread. */
+    /** Last [scores] result and when it was computed (elapsed realtime). */
+    @Volatile private var cached: Pair<Long, Map<String, Double>>? = null
+
+    /**
+     * How long a [scores] result is reused. Scores are asked for on every return to home, and the 3-day query
+     * behind them is one of the heavier system calls the launcher makes; over a few minutes they barely move
+     * (recency decays over hours), and returning the same map also spares the dock and suggestions a recompute.
+     */
+    private const val SCORES_TTL_MS = 3 * 60_000L
+
+    /**
+     * Package → score, favouring apps used a lot and recently (last 3 days). Reused for [SCORES_TTL_MS]; access
+     * is still checked every time, so revoking Usage access takes effect at once. Blocking: call off the main thread.
+     */
     fun scores(context: Context): Map<String, Double> {
         if (!hasAccess(context)) return emptyMap()
+        val clock = android.os.SystemClock.elapsedRealtime()
+        cached?.let { (at, map) -> if (clock - at < SCORES_TTL_MS) return map }
         val usm = context.getSystemService(UsageStatsManager::class.java) ?: return emptyMap()
         val now = System.currentTimeMillis()
         val stats = runCatching { usm.queryAndAggregateUsageStats(now - 3 * 86_400_000L, now) }.getOrNull() ?: return emptyMap()
@@ -42,5 +57,6 @@ object Usage {
                 val hoursAgo = (now - s.lastTimeUsed).coerceAtLeast(0) / 3_600_000.0
                 s.packageName to (1 + ln(1 + minutes)) / (1 + hoursAgo / 4)
             }
+            .also { cached = clock to it }
     }
 }

@@ -13,12 +13,18 @@ import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.ViewConfiguration
 import android.view.ViewGroup
+import app.kite.launcher.system.AppLock
 import kotlin.math.ceil
 import kotlin.math.hypot
 
 /**
  * Widget view that lets the launcher take over on long-press (to move / resize it),
  * while normal taps and scrolls still reach the widget.
+ *
+ * A widget whose app is locked (App lock) doesn't pass taps on until you've unlocked that app: a widget's buttons
+ * fire the app's own PendingIntents straight from Android, with no public hook for a launcher to step in, so the
+ * only place to ask first is here, before the touch reaches the widget. The first tap asks for your fingerprint, face
+ * or PIN; after that the widget works normally until the screen turns off. What the widget shows stays visible.
  */
 class KiteWidgetHostView(context: Context) : AppWidgetHostView(context) {
     interface Listener {
@@ -37,6 +43,8 @@ class KiteWidgetHostView(context: Context) : AppWidgetHostView(context) {
     private var lastDownTime = -1L
     private var longPressed = false
     private var dragging = false
+    /** This gesture is held back because the widget's app is locked. */
+    private var guarded = false
 
     private val longPress = Runnable {
         longPressed = true
@@ -48,15 +56,34 @@ class KiteWidgetHostView(context: Context) : AppWidgetHostView(context) {
     override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
         // Once long-pressed, keep every remaining event (including the final UP) away from the widget,
         // so letting go doesn't also "click" whatever button was under the finger.
+        if (ev.actionMasked == MotionEvent.ACTION_DOWN) guarded = lockKey()?.let(AppLock::needsUnlock) == true
         val wasLongPressed = longPressed
         handle(ev)
-        return wasLongPressed || longPressed
+        return guarded || wasLongPressed || longPressed
     }
 
     override fun onTouchEvent(ev: MotionEvent): Boolean {
+        val tap = guarded && ev.actionMasked == MotionEvent.ACTION_UP && !longPressed && hypot(ev.rawX - downX, ev.rawY - downY) <= slop
         if (ev.actionMasked != MotionEvent.ACTION_DOWN || ev.downTime != lastDownTime) handle(ev)
-        if (!longPressed) super.onTouchEvent(ev)
+        if (tap) askToUnlock()
+        if (!longPressed && !guarded) super.onTouchEvent(ev)
         return true
+    }
+
+    private fun lockKey(): String? {
+        val info = appWidgetInfo ?: return null
+        if (AppLock.locked.value.isEmpty()) return null
+        return AppLock.keyFor(info.provider.packageName, info.profile)
+    }
+
+    private fun askToUnlock() {
+        val key = lockKey() ?: return
+        val info = appWidgetInfo ?: return
+        val pm = context.packageManager
+        val label = runCatching { pm.getApplicationLabel(pm.getApplicationInfo(info.provider.packageName, 0)).toString() }
+            .getOrElse { info.loadLabel(pm) }
+        // Unlocking is all this tap does; the widget answers taps from the next one on.
+        AppLock.open(key, label) {}
     }
 
     private fun handle(ev: MotionEvent) {

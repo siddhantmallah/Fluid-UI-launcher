@@ -134,9 +134,18 @@ class MediaWatcher(private val context: Context) {
         active?.transportControls?.skipToPrevious()
     }
 
-    /** Opens the player app on its "now playing" screen. */
+    /**
+     * Opens the player app on its "now playing" screen. A locked player asks for the unlock first, exactly like
+     * opening it from its icon (media sessions listed here are always this profile's own).
+     */
     fun open(context: Context) {
         val c = active ?: return
+        val pm = context.packageManager
+        val label = runCatching { pm.getApplicationLabel(pm.getApplicationInfo(c.packageName, 0)).toString() }.getOrDefault(c.packageName)
+        AppLock.open(AppLock.keyFor(c.packageName, android.os.Process.myUserHandle()), label) { openPlayer(context, c) }
+    }
+
+    private fun openPlayer(context: Context, c: MediaController) {
         val pending = c.sessionActivity
         val opened = pending != null && runCatching {
             if (Build.VERSION.SDK_INT >= 34) {

@@ -33,6 +33,13 @@ import kotlin.math.max
  */
 val LocalUnfurl = staticCompositionLocalOf<() -> Float> { { 1f } }
 
+/**
+ * True while something fully covers the home screen (the drawer or search all the way open). The home screen is
+ * drawn at alpha 0 then, so live widgets (the buddy, system health) can stop animating and sampling: every
+ * frame they asked for would be a whole frame spent on pixels nobody sees. Read inside derivedStateOf/draw.
+ */
+val LocalHomeHidden = staticCompositionLocalOf<() -> Boolean> { { false } }
+
 /** Spring-driven grid position: an item glides to its new cell instead of teleporting. */
 @Composable
 fun rememberGlide(target: Offset, snap: Boolean): Animatable<Offset, AnimationVector2D> {

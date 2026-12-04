@@ -17,8 +17,8 @@ android {
         minSdk = 26
         // Track the newest platform so the launcher opts into current behaviour (edge-to-edge, predictive back, ...).
         targetSdk = 37
-        versionCode = 11
-        versionName = "1.3.0"
+        versionCode = 12
+        versionName = "1.4.0"
         // Where in-app "Report AI response" sends reports (Play's AI-generated content policy). Set
         // aiReportUrl in gradle.properties or ~/.gradle/gradle.properties, e.g. a Google Form's formResponse URL
         // or any HTTPS endpoint that accepts a form POST. Empty: reports fall back to the issue tracker.
@@ -56,9 +56,11 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            // Signed with your upload key once keystore.properties exists. Until then the debug key is used
-            // so the release build can be tried on a phone — Google Play rejects debug-signed bundles.
-            signingConfig = signingConfigs.findByName("upload") ?: signingConfigs.getByName("debug")
+            // Signed with your upload key from keystore.properties. Without it the release build stops (see
+            // checkUploadKey below) instead of quietly signing with the debug key: a debug-signed build that got
+            // out could be replaced by anyone holding the well-known debug key. To try release code on a phone
+            // without the upload key, build the bench variant.
+            signingConfig = signingConfigs.findByName("upload")
         }
         // Release code (R8, not debuggable) installed as the .dev copy, for measuring real smoothness on a phone.
         create("bench") {
@@ -91,7 +93,28 @@ android {
     }
 }
 
+// Fails a release APK / bundle early, with the reason, when the upload key isn't set up. Only checks that
+// keystore.properties exists; AGP itself reports a wrong or incomplete key. Debug and bench builds are unaffected.
+val checkUploadKey = tasks.register("checkUploadKey") {
+    val missing = !rootProject.file("keystore.properties").exists()
+    doLast {
+        if (missing) {
+            throw GradleException(
+                "Release builds must be signed with the upload key, and keystore.properties is missing from the " +
+                    "project root (see the comment above signingConfigs in app/build.gradle.kts). For a release-like " +
+                    "build to install on a phone, use the bench variant (assembleBench).",
+            )
+        }
+    }
+}
+tasks.configureEach {
+    if (name in setOf("assembleRelease", "bundleRelease", "packageRelease", "packageReleaseBundle", "signReleaseBundle")) {
+        dependsOn(checkUploadKey)
+    }
+}
+
 dependencies {
+    testImplementation("junit:junit:4.13.2")
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.runtime.compose)

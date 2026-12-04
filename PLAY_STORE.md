@@ -84,13 +84,17 @@ Full description draft:
   coordinates, sent on the user's request, and the user can turn them off — Google's guidance counts
   this as "data transferred off the device", so the safe answer is:
   - **Location → Approximate location:** collected? *Yes, not shared*, processed ephemerally, optional,
-    purpose *App functionality* (weather and drive times).
+    purpose *App functionality* (weather, UV / air quality from Open-Meteo, drive times, and the Today card's
+    place name, reverse-geocoded by Android's Geocoder, which Play services may resolve online).
   - **App info and performance → Other user-generated content:** *Yes*, only when the user sends an AI
     report (reason, note, the reported question/answer); not shared; purpose *App functionality*
     (content moderation); optional.
   - **Personal info → Address** (since 1.3.0): collected, not shared, processed ephemerally, optional,
     purpose *App functionality*. Home/work search sends the typed text to Photon (OpenStreetMap) and
     the phone's geocoder; the map loads OpenStreetMap tiles; the picked place is stored on the phone only.
+  - Not user data, but listed in the privacy policy: Wikimedia Commons wallpaper photo lists / downloads
+    (no personal data), the terminal's `myip` request to ipify (user-run; ipify sees the IP like any
+    server), and Google Play in-app update checks (Play's own service).
   - Everything else (contacts, calendar, app activity, notifications): *not collected* (on-device only).
   - Data encrypted in transit: Yes (HTTPS). Users can request deletion: not applicable (nothing stored).
 

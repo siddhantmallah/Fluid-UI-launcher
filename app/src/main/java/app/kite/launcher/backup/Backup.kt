@@ -100,6 +100,12 @@ object Backup {
     private val IMAGE_EXT = setOf("jpg", "jpeg", "png", "webp")
     /** Folders under files/ that hold your pictures: custom icons, and wallpapers (e.g. day / night). */
     private val FILE_DIRS = listOf("icons", "wallpapers")
+    /*
+     * Size limits for a backup being restored. A real one is mostly pictures: a wallpaper or two (day / night) and
+     * custom icons, each file at most MAX_ENTRY when written, plus well under 1 MB of settings; tens of MB at the very
+     * most. MAX_FILE caps the zip as picked, MAX_TOTAL what it unpacks to (counted for every entry, pictures included,
+     * so a small zip that inflates to gigabytes is refused before anything is staged).
+     */
     private const val MAX_FILE = 200L shl 20
     private const val MAX_ENTRY = 32L shl 20
     private const val MAX_TOTAL = 200L shl 20
@@ -108,6 +114,7 @@ object Backup {
     private const val NOT_BACKUP = "This file isn't a Fluid AI backup."
     private const val DAMAGED = "This backup is damaged and can't be restored."
     private const val NEWER = "This backup is from a newer version of Fluid AI. Update the app, then try again."
+    private const val TOO_BIG = "This backup is too big to restore."
 
     /** True once [onAppStart] ran in this process (the app start hook is wired). */
     @Volatile
@@ -521,12 +528,23 @@ object Backup {
             val entries = z.entries().toList()
             if (entries.size > MAX_ENTRIES) throw BackupException(DAMAGED)
             var total = 0L
+            fun count(n: Long) {
+                total += n
+                if (total > MAX_TOTAL) throw BackupException(TOO_BIG)
+            }
             fun bytes(e: ZipEntry): ByteArray {
                 val out = java.io.ByteArrayOutputStream()
                 z.getInputStream(e).use { copyLimited(it, out, MAX_ENTRY) }
-                total += out.size()
-                if (total > MAX_TOTAL) throw BackupException(DAMAGED)
+                count(out.size().toLong())
                 return out.toByteArray()
+            }
+            /** Unpacks [e] only to measure it: the declared size in a zip can't be trusted. */
+            fun measure(e: ZipEntry) {
+                val sink = object : OutputStream() {
+                    override fun write(b: Int) = Unit
+                    override fun write(b: ByteArray, off: Int, len: Int) = Unit
+                }
+                count(z.getInputStream(e).use { copyLimited(it, sink, MAX_ENTRY) })
             }
             val manifestEntry = z.getEntry("manifest.json") ?: throw BackupException(NOT_BACKUP)
             val manifest = runCatching { JSONObject(String(bytes(manifestEntry))) }.getOrNull() ?: throw BackupException(NOT_BACKUP)
@@ -565,6 +583,7 @@ object Backup {
                         val rel = n.removePrefix("files/")
                         if (!allowedFile(rel)) continue
                         if (e.size > MAX_ENTRY) throw BackupException(DAMAGED)
+                        measure(e)
                         if (rel.substringAfterLast('.', "").lowercase() in IMAGE_EXT) {
                             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                             z.getInputStream(e).use { BitmapFactory.decodeStream(it, null, bounds) }

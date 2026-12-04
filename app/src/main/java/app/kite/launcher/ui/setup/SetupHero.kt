@@ -114,10 +114,8 @@ internal fun HeroLayer(
 ) {
     val reduced = LocalReducedMotion.current
     val density = androidx.compose.ui.platform.LocalDensity.current.density
-    val showWelcome by remember { derivedStateOf { position() < 0.999f } }
-    val showMock by remember { derivedStateOf { position() > 0.001f && position() < Step.Permissions.ordinal - 0.001f } }
-    val showPerms by remember { derivedStateOf { position() > Step.Wallpaper.ordinal + 0.001f && position() < Step.Done.ordinal - 0.001f } }
-    val showDone by remember { derivedStateOf { position() > Step.Permissions.ordinal + 0.001f } }
+    val showMock by remember { derivedStateOf { position() < Step.Done.ordinal - 0.001f } }
+    val showDone by remember { derivedStateOf { position() > Step.Look.ordinal + 0.001f } }
     val focus by remember { derivedStateOf { Step.entries[(position() + 0.5f).toInt().coerceIn(0, Step.entries.lastIndex)] } }
 
     Box(
@@ -133,19 +131,9 @@ internal fun HeroLayer(
         // Fits a hero of natural height [natural] into the current hero height (never larger than its natural size).
         fun fit(natural: androidx.compose.ui.unit.Dp): Float = (heroPx() * 0.9f / (natural.value * density)).coerceIn(0f, 1f)
 
-        if (showWelcome) {
-            HeroSlot(position, pageWidthPx, Step.Welcome.ordinal.toFloat(), Step.Welcome.ordinal.toFloat()) {
-                ScaledBox(260.dp, 260.dp, { fit(260.dp) }) { WelcomeHero(reduced) }
-            }
-        }
         if (showMock) {
-            HeroSlot(position, pageWidthPx, Step.Home.ordinal.toFloat(), Step.Wallpaper.ordinal.toFloat()) {
+            HeroSlot(position, pageWidthPx, Step.Apps.ordinal.toFloat(), Step.Look.ordinal.toFloat()) {
                 ScaledBox(MockWidth, MockHeight, { fit(MockHeight) }) { MiniHome(home, focus) }
-            }
-        }
-        if (showPerms) {
-            HeroSlot(position, pageWidthPx, Step.Permissions.ordinal.toFloat(), Step.Permissions.ordinal.toFloat()) {
-                ScaledBox(300.dp, 230.dp, { fit(230.dp) }) { PermissionsHero(permissions, reduced) }
             }
         }
         if (showDone) {
@@ -347,13 +335,13 @@ internal fun MiniHome(state: MiniHomeState, focus: Step, modifier: Modifier = Mo
             Spacer(Modifier.height(10.dp))
 
             AnimatedVisibility(state.showClock, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
-                Highlight(focus == Step.Clock) {
+                Highlight(false) {
                     Crossfade(state.clockStyle, animationSpec = tween(320), label = "mock clock") { style ->
                         ClockFace(style, ink, 150.dp, shadow = shadow)
                     }
                 }
             }
-            Highlight(focus == Step.Widgets) {
+            Highlight(false) {
                 Column {
                     AnimatedVisibility(ItemType.Glance in state.widgets, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
                         GlanceStrip(ink, Modifier.padding(vertical = 6.dp))

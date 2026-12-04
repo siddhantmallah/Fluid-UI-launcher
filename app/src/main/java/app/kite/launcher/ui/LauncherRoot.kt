@@ -4,8 +4,6 @@ import app.kite.launcher.ui.fluid.glassSource
 import app.kite.launcher.ui.fluid.FluidSensors
 import app.kite.launcher.ui.fluid.FluidSensorEffect
 import androidx.lifecycle.compose.LifecycleResumeEffect
-import app.kite.launcher.ui.update.WhatsNewSheet
-import app.kite.launcher.update.WhatsNew
 import androidx.activity.compose.rememberLauncherForActivityResult
 import app.kite.launcher.ui.components.peakRefreshRate
 import android.app.ActivityOptions
@@ -90,6 +88,7 @@ import app.kite.launcher.ui.home.HomeGeometry
 import app.kite.launcher.ui.home.HomeScreen
 import app.kite.launcher.ui.home.homeGestures
 import app.kite.launcher.ui.home.isApp
+import app.kite.launcher.ui.home.isFolder
 import app.kite.launcher.ui.menu.AppMenuSheet
 import app.kite.launcher.ui.menu.HomeMenuSheet
 import app.kite.launcher.ui.menu.MenuSource
@@ -170,11 +169,13 @@ fun LauncherRoot(vm: LauncherViewModel, onAddWidget: (AppWidgetProviderInfo, Int
     val badges = remember(notifications) {
         { entry: AppEntry -> notifications[context.kite.notifications.keyOf(entry.packageName, entry.user)]?.sumOf { it.count } ?: 0 }
     }
+    // Fluid motion (goo, unfurl, liquid edges) stands down when the phone's animations are off.
+    val reducedMotion = app.kite.launcher.ui.components.rememberReducedMotion()
     KiteTheme(settings) {
         CompositionLocalProvider(
             LocalBadges provides badges,
             LocalDotStyle provides settings.dotStyle,
-            LocalFluid provides settings.fluidDesign,
+            LocalFluid provides (settings.fluidDesign && !reducedMotion),
         ) {
             // Opening a foldable: the home screen comes into focus as the big screen opens.
             Box(Modifier.fillMaxSize().unfoldReveal()) {
@@ -186,7 +187,7 @@ fun LauncherRoot(vm: LauncherViewModel, onAddWidget: (AppWidgetProviderInfo, Int
                     androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia(),
                 ) { uri ->
                     if (uri != null) app.kite.launcher.data.WallpaperStore.apply(context, uri) { ok ->
-                        app.kite.launcher.system.SystemActions.toast(context, if (ok) "Moving wallpaper on" else "Couldn't read that picture")
+                        if (!ok) app.kite.launcher.system.SystemActions.toast(context, "Couldn't read that picture")
                     }
                 }
                 AnimatedVisibility(
@@ -265,11 +266,15 @@ private fun LauncherContent(vm: LauncherViewModel, onAddWidget: (AppWidgetProvid
     var openFolderId by remember { mutableStateOf<Long?>(null) }
     var folderOrigin by remember { mutableStateOf<Rect?>(null) }
     var openDockFolder by remember { mutableStateOf<Int?>(null) }
+    // How far the open folder (home, dock or drawer group) has grown out of its icon; the blur behind follows it.
+    val folderReveal = remember { Animatable(0f) }
     var addAppsTo by remember { mutableStateOf<Pair<String, Any>?>(null) } // ("folder", HomeItem) or ("group", id)
 
     // ---- Home pages: count follows the layout, plus a spare page to drop onto while dragging ----
     val homePages = remember(workspace) { (workspace.maxOfOrNull { it.item.page } ?: 0) + 1 }
-    val pager = rememberPagerState { homePages + if (drag.active || placing != null || placedPage != null) 1 else 0 }
+    // The spare page stays while a dropped icon is still flying into place: the drag has ended by then but the
+    // saved layout (with the new page) hasn't arrived, and dropping the spare page early jumped back a page.
+    val pager = rememberPagerState { homePages + if (drag.active || drag.settle != null || placing != null || placedPage != null) 1 else 0 }
     LaunchedEffect(placedPage, homePages) {
         val p = placedPage ?: return@LaunchedEffect
         if (p < homePages) {
@@ -302,7 +307,12 @@ private fun LauncherContent(vm: LauncherViewModel, onAddWidget: (AppWidgetProvid
     val iconLift = with(density) { if (settings.homeLabels) 11.dp.toPx() else 0f }
     LaunchedEffect(drag.active) {
         if (!drag.active) return@LaunchedEffect
-        snapshotFlow { drag.readHover(geometry, workspace.map { it.item }, iconLift) }
+        snapshotFlow {
+            // Read again when a page flip lands under a finger that's holding still.
+            geometry.currentPage
+            pager.isScrollInProgress
+            drag.readHover(geometry, workspace.map { it.item }, iconLift)
+        }
             .distinctUntilChanged { a, b -> a?.cell == b?.cell && a?.mergeWith?.id == b?.mergeWith?.id && a?.displaced == b?.displaced }
             .collectLatest { h ->
                 if (h != null && h.displaced.isNotEmpty()) kotlinx.coroutines.delay(170)
@@ -334,13 +344,14 @@ private fun LauncherContent(vm: LauncherViewModel, onAddWidget: (AppWidgetProvid
             if (side != heldSide) {
                 heldSide = side
                 since = now
-            } else if (side != 0 && now - since > 600) {
+            } else if (side != 0 && now - since > 500) {
                 val target = pager.currentPage + side
                 if (target in 0 until pager.pageCount) {
                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    pager.animateScrollToPage(target, animationSpec = spring(dampingRatio = 0.85f, stiffness = 300f))
+                    pager.animateScrollToPage(target, animationSpec = tween(360, easing = androidx.compose.animation.core.FastOutSlowInEasing))
                 }
-                since = now + 350
+                // animateScrollToPage returns once the page has landed; the next flip needs another full dwell.
+                since = System.currentTimeMillis() + 250
             }
             kotlinx.coroutines.delay(40)
         }
@@ -350,12 +361,10 @@ private fun LauncherContent(vm: LauncherViewModel, onAddWidget: (AppWidgetProvid
     var groupPicker by remember { mutableStateOf<MenuTarget?>(null) }
     val suggestions by vm.suggestions.collectAsStateWithLifecycle()
     val drawerGroups by vm.drawerGroups.collectAsStateWithLifecycle()
-    val fluid = settings.fluidDesign
+    val fluid = LocalFluid.current
 
 
-    // ---- "What's new" once after Google Play updates the app ----
-    var whatsNew by remember { mutableStateOf<List<WhatsNew.ChangelogEntry>?>(null) }
-    LaunchedEffect(Unit) { whatsNew = WhatsNew.pending(context) }
+    // "What's new" no longer pops up over the home screen after an update: Settings › What's new carries a dot.
 
     // ---- Kite-drawn wallpaper (pans with pages on every phone, incl. Samsung) ----
     val ownWallpaper by WallpaperStore.image.collectAsStateWithLifecycle()
@@ -413,6 +422,8 @@ private fun LauncherContent(vm: LauncherViewModel, onAddWidget: (AppWidgetProvid
         else searchReveal.animateTo(0f, tween(220))
     }
     val maxBlur = with(density) { 48.dp.toPx() }
+    // The home screen's alpha is 0 here (see its graphicsLayer below), so its live widgets may rest.
+    val homeHidden = remember { { drawer.progress >= 1f || searchReveal.value >= 1f } }
     val drawsOwnWallpaper = ownWallpaper != null
     LaunchedEffect(fluid, blurOk, drawsOwnWallpaper) {
         val w = activity?.window ?: return@LaunchedEffect
@@ -423,7 +434,7 @@ private fun LauncherContent(vm: LauncherViewModel, onAddWidget: (AppWidgetProvid
             return@LaunchedEffect
         }
         snapshotFlow {
-            val overlay = if (!drag.active && (menu != null || openFolderId != null || openGroupId != null)) 0.55f else 0f
+            val overlay = if (drag.active) 0f else maxOf(if (menu != null) 0.55f else 0f, 0.55f * folderReveal.value.coerceIn(0f, 1f))
             val amount = maxOf(drawer.progress, searchReveal.value.coerceIn(0f, 1f), overlay)
             ((amount * maxBlur) / 4f).roundToInt() * 4
         }.distinctUntilChanged().collect { radius -> runCatching { w.setBackgroundBlurRadius(radius) } }
@@ -714,13 +725,17 @@ private fun LauncherContent(vm: LauncherViewModel, onAddWidget: (AppWidgetProvid
                 },
                 tilt = { if (fluid && settings.motionSensors) FluidSensors.tilt else Offset.Zero },
                 blur = {
-                    val overlay = if (!drag.active && (menu != null || openFolderId != null || openGroupId != null)) 0.6f else 0f
+                    val overlay = if (drag.active) 0f else maxOf(if (menu != null) 0.6f else 0f, 0.6f * folderReveal.value.coerceIn(0f, 1f))
                     if (!fluid) 0f else maxOf(drawer.progress, searchReveal.value.coerceIn(0f, 1f), overlay)
                 },
                 modifier = Modifier.glassSource(if (wallReady) wallLayer else null),
             )
         } ?: systemWall?.takeIf { wallReady }?.let { app.kite.launcher.ui.fluid.SystemWallpaperSource(wallLayer, it) }
-        CompositionLocalProvider(LocalUnfurl provides unfurlValue, app.kite.launcher.ui.fluid.LocalGlassBackdrop provides wallBackdrop) {
+        CompositionLocalProvider(
+            LocalUnfurl provides unfurlValue,
+            app.kite.launcher.ui.fluid.LocalGlassBackdrop provides wallBackdrop,
+            app.kite.launcher.ui.fluid.LocalHomeHidden provides homeHidden,
+        ) {
         HomeScreen(
             workspace = workspace,
             dock = dock,
@@ -867,6 +882,11 @@ private fun LauncherContent(vm: LauncherViewModel, onAddWidget: (AppWidgetProvid
             }
         }
 
+        // A folder that closed without its animation (an app launched from it, a drag out): drop the blur too.
+        LaunchedEffect(openFolderId == null && openGroupId == null && openDockFolder == null) {
+            if (openFolderId == null && openGroupId == null && openDockFolder == null) folderReveal.snapTo(0f)
+        }
+
         openDockFolder?.let { slot ->
             val docked = dock.getOrNull(slot)
             val name = docked?.folderName
@@ -890,6 +910,7 @@ private fun LauncherContent(vm: LauncherViewModel, onAddWidget: (AppWidgetProvid
                     },
                     onAppDrag = actions::dragTo,
                     onAppDragEnd = actions::endDrag,
+                    reveal = folderReveal,
                 )
             }
         }
@@ -916,6 +937,7 @@ private fun LauncherContent(vm: LauncherViewModel, onAddWidget: (AppWidgetProvid
                     },
                     onAppDrag = actions::dragTo,
                     onAppDragEnd = actions::endDrag,
+                    reveal = folderReveal,
                 )
             }
         }
@@ -943,6 +965,7 @@ private fun LauncherContent(vm: LauncherViewModel, onAddWidget: (AppWidgetProvid
                     },
                     onAppDrag = actions::dragTo,
                     onAppDragEnd = actions::endDrag,
+                    reveal = folderReveal,
                     footer = {
                         Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             if (group.generated) {
@@ -1058,12 +1081,6 @@ private fun LauncherContent(vm: LauncherViewModel, onAddWidget: (AppWidgetProvid
         }
     }
     if (a11yPrompt) app.kite.launcher.ui.settings.AccessibilityDisclosure(onDismiss = { a11yPrompt = false })
-    whatsNew?.let { entries ->
-        WhatsNewSheet(entries, onDismiss = {
-            WhatsNew.markSeen(context)
-            whatsNew = null
-        })
-    }
     val canUndoTidy by vm.canUndoTidy.collectAsStateWithLifecycle()
     if (homeMenu) {
         HomeMenuSheet(
@@ -1333,8 +1350,12 @@ private fun DragGhost(drag: DragState, settings: Settings, geometry: HomeGeometr
             },
     ) {
         val app = payload.app
+        val folder = if (payload.isFolder) workspace.firstOrNull { it.item.id == (payload as DragPayload.FromWorkspace).item.id } else null
         if (payload.isApp && app != null) {
             AppIcon(app.entry, width, settings.themedIcons)
+        } else if (folder != null && folder.item.w <= 1 && folder.item.h <= 1) {
+            // A folder carries its own icon, not a blank tile.
+            FolderIcon(folder.folderApps, width, settings.themedIcons)
         } else {
             Box(
                 Modifier

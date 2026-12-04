@@ -150,8 +150,11 @@ fun TodayCard(settings: Settings, modifier: Modifier = Modifier) {
     val aiStatus by app.kite.launcher.ai.KiteAI.status.collectAsStateWithLifecycle()
     // Which apps are waiting (names + counts only — never notification text) so the briefing can mention it.
     val byApp by kite.notifications.byApp.collectAsStateWithLifecycle()
-    val waiting = remember(byApp) {
-        byApp.values.filter { it.isNotEmpty() && !app.kite.launcher.system.AppLock.isLocked(it.first().packageName, it.first().user) }.sortedByDescending { it.size }.take(3).mapNotNull { list ->
+    // Private Space apps never reach the AI prompt, not even by name.
+    val profileList by kite.apps.profiles.collectAsStateWithLifecycle()
+    val privateUsers = remember(profileList) { profileList.filter { it.kind == app.kite.launcher.data.ProfileKind.Private }.map { it.user }.toSet() }
+    val waiting = remember(byApp, privateUsers) {
+        byApp.values.filter { it.isNotEmpty() && it.first().user !in privateUsers && !app.kite.launcher.system.AppLock.isLocked(it.first().packageName, it.first().user) }.sortedByDescending { it.size }.take(3).mapNotNull { list ->
             val pkg = list.first().packageName
             runCatching { context.packageManager.getApplicationLabel(context.packageManager.getApplicationInfo(pkg, 0)).toString() }.getOrNull()
                 ?.let { "$it (${list.size})" }
@@ -172,7 +175,7 @@ fun TodayCard(settings: Settings, modifier: Modifier = Modifier) {
             w.rainAt?.let { append("Rain likely around ${timeFormat.format(Date(it))}. ") }
         }
         trip?.let { append("Drive to next event: ${it.minutes} min. ") }
-        media?.takeIf { settings.nowPlaying && it.playing }?.let { append("Playing: ${it.title}${it.artist?.let { a -> " by $a" } ?: ""}. ") }
+        media?.takeIf { settings.nowPlaying && it.playing && !app.kite.launcher.system.AppLock.isLocked(it.packageName, android.os.Process.myUserHandle()) }?.let { append("Playing: ${it.title}${it.artist?.let { a -> " by $a" } ?: ""}. ") }
         if (waiting.isNotEmpty()) append("Unread notifications from: ${waiting.joinToString(", ")}. ")
     }
     val factsKey = facts.replace(Regex("Time: [^.]*\\."), "") + (now / 3_600_000L)
@@ -183,12 +186,13 @@ fun TodayCard(settings: Settings, modifier: Modifier = Modifier) {
     // ---- Notification digest: three lines about everything unread, private apps left out ----
     val userData by kite.prefs.userData.collectAsStateWithLifecycle(app.kite.launcher.data.UserData())
     val entries by kite.apps.apps.collectAsStateWithLifecycle()
-    val unread = remember(byApp, userData.hidden, entries, settings.todayDigest) {
+    val unread = remember(byApp, userData.hidden, entries, settings.todayDigest, privateUsers) {
         if (!settings.todayDigest) return@remember emptyList()
         val byPackageUser = entries.groupBy { it.component.packageName to it.user }
         byApp.values.flatten().filter { n ->
             val owners = byPackageUser[n.packageName to n.user].orEmpty()
             n.visibility != android.app.Notification.VISIBILITY_SECRET &&
+                n.user !in privateUsers &&
                 !app.kite.launcher.system.AppLock.isLocked(n.packageName, n.user) &&
                 owners.none { it.key in userData.hidden || it.profile == app.kite.launcher.data.ProfileKind.Private }
         }.sortedByDescending { it.postTime }

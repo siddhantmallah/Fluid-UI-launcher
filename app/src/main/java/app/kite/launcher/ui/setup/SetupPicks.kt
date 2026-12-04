@@ -18,7 +18,11 @@ import kotlinx.coroutines.withContext
 /** Where a "Pick for me" came from. */
 internal enum class PickSource { None, Usage, Defaults }
 
-internal data class AutoPicks(val keys: List<String>, val source: PickSource)
+/**
+ * [keys] for the home screen; [dock] the apps that belong in the dock (phone, messages, browser, camera), whether
+ * picked here or already on the home screen.
+ */
+internal data class AutoPicks(val keys: List<String>, val source: PickSource, val dock: List<String> = emptyList())
 
 // Popular apps by kind, most popular first; used when Android has no default for the kind, and for social.
 private val VideoPackages = listOf("com.google.android.youtube", "com.netflix.mediaclient", "com.amazon.avod.thirdpartyclient", "com.disney.disneyplus")
@@ -66,6 +70,7 @@ internal suspend fun pickApps(context: Context, apps: List<AppItem>, onHome: Set
         val camera = resolveIn(pm, byPackage, Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA))
             ?: resolveIn(pm, byPackage, Intent(MediaStore.ACTION_IMAGE_CAPTURE))
         val essentials = listOfNotNull(phone, messages, camera).distinct()
+        val browser = resolveIn(pm, byPackage, Intent(Intent.ACTION_VIEW, Uri.parse("https://www.example.com")).addCategory(Intent.CATEGORY_BROWSABLE))
 
         val used = if (Usage.hasAccess(context)) mostUsed(context, excluded) else emptyList()
         val usable = used.filter { byPackage[it]?.let { k -> k !in onHome } == true }
@@ -100,7 +105,10 @@ internal suspend fun pickApps(context: Context, apps: List<AppItem>, onHome: Set
                 addPkg(pkg)
             }
         }
-        AutoPicks(out.take(limit), if (usable.isNotEmpty()) PickSource.Usage else PickSource.Defaults)
+        val picked = out.take(limit)
+        // The dock most phones ship with (Samsung's and Pixel's alike): phone, messages, browser, camera.
+        val dock = listOfNotNull(phone, messages, browser, camera).distinct().mapNotNull { byPackage[it] }
+        AutoPicks(picked, if (usable.isNotEmpty()) PickSource.Usage else PickSource.Defaults, dock)
     }
 
 /** Packages by foreground time over the last 14 days, today counted twice so new habits show up. */

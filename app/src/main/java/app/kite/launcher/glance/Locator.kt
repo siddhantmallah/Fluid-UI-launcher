@@ -50,13 +50,30 @@ object Locator {
 
 /** Tiny HTTP GET helper (blocking — call from Dispatchers.IO). */
 internal object Http {
+    /**
+     * Every answer we ask for (weather, air quality, routes, place names) is a few KB of JSON. A server that keeps
+     * sending, by mistake or on purpose, would otherwise fill the launcher's memory, so anything past this is dropped.
+     */
+    private const val MAX_BYTES = 2 shl 20
+
     fun get(url: String): String? = runCatching {
         val conn = URL(url).openConnection() as HttpURLConnection
         conn.connectTimeout = 8_000
         conn.readTimeout = 8_000
         conn.setRequestProperty("User-Agent", "KiteLauncher/1.0 (Android)")
         try {
-            if (conn.responseCode !in 200..299) null else conn.inputStream.bufferedReader().use { it.readText() }
+            if (conn.responseCode !in 200..299 || conn.contentLengthLong > MAX_BYTES) return@runCatching null
+            val out = java.io.ByteArrayOutputStream()
+            val buf = ByteArray(16 * 1024)
+            conn.inputStream.use { input ->
+                while (true) {
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    if (out.size() + n > MAX_BYTES) return@runCatching null
+                    out.write(buf, 0, n)
+                }
+            }
+            out.toString(Charsets.UTF_8.name())
         } finally {
             conn.disconnect()
         }

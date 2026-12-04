@@ -40,6 +40,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -84,6 +85,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material.icons.outlined.Event
 import androidx.compose.material.icons.outlined.Insights
 import androidx.compose.material.icons.outlined.Restore
+import androidx.compose.material.icons.outlined.SettingsBackupRestore
 import androidx.compose.material.icons.outlined.TableRows
 import androidx.compose.material.icons.outlined.WbSunny
 import androidx.compose.material.icons.outlined.Widgets
@@ -231,7 +233,7 @@ fun SettingsScreen(settings: Settings, onBack: () -> Unit) {
             applyingWallpaper = true
             WallpaperStore.apply(context, uri) { ok ->
                 applyingWallpaper = false
-                SystemActions.toast(context, if (ok) "Moving wallpaper on — swipe between pages to see it glide" else "Couldn't read that picture")
+                if (!ok) SystemActions.toast(context, "Couldn't read that picture")
             }
         }
     }
@@ -264,6 +266,30 @@ fun SettingsScreen(settings: Settings, onBack: () -> Unit) {
     var showLocked by remember { mutableStateOf(false) }
     var showA11y by remember { mutableStateOf(false) }
     var showAiReport by remember { mutableStateOf(false) }
+    var showReset by remember { mutableStateOf(false) }
+
+    if (showReset) {
+        AlertDialog(
+            onDismissRequest = { showReset = false },
+            title = { Text("Reset settings?") },
+            text = {
+                Text(
+                    "Look, gestures and features go back to how a new install starts. Your home screen, folders, " +
+                        "widgets, hidden and locked apps, and saved places stay as they are.",
+                )
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = {
+                    showReset = false
+                    scope.launch {
+                        prefs.resetSettings(listOf(app.kite.launcher.ui.mascot.anime.BuddyKeys.drawerBuddyOff))
+                        app.kite.launcher.ui.mascot.anime.BuddySettings.load(context)
+                    }
+                }) { Text("Reset") }
+            },
+            dismissButton = { androidx.compose.material3.TextButton(onClick = { showReset = false }) { Text("Cancel") } },
+        )
+    }
 
     if (showBarStyle) {
         AlertDialog(
@@ -398,12 +424,25 @@ fun SettingsScreen(settings: Settings, onBack: () -> Unit) {
                 }
             }
             item {
-                ClickRow("What's new", "Changes in each version", Icons.Outlined.NewReleases) { showChangelog = true }
+                // After an update the row carries a dot until you open it; nothing pops up over the home screen.
+                var unseen by remember { mutableStateOf(WhatsNew.pending(context) != null) }
+                ClickRow(
+                    "What's new",
+                    if (unseen) "New in ${BuildConfig.VERSION_NAME}" else "Changes in each version",
+                    Icons.Outlined.NewReleases,
+                    dot = unseen,
+                ) {
+                    if (unseen) { WhatsNew.markSeen(context); unseen = false }
+                    showChangelog = true
+                }
             }
             item {
                 ClickRow("Run setup again", "Home app, look, clock, widgets and apps", Icons.Outlined.Restore) {
                     scope.launch { prefs.put(app.kite.launcher.ui.setup.SetupKeys.setupDone, false); onBack() }
                 }
+            }
+            item {
+                ClickRow("Reset settings", "Back to the defaults; your home screen stays", Icons.Outlined.SettingsBackupRestore) { showReset = true }
             }
 
             item { SectionHeader("Fluid AI") }
@@ -442,7 +481,8 @@ fun SettingsScreen(settings: Settings, onBack: () -> Unit) {
             item {
                 SwitchRow(
                     "Fluid design",
-                    "Liquid glass, wallpaper blur, gooey menus and a search that drips from the camera",
+                    if (app.kite.launcher.ui.components.rememberReducedMotion()) "Paused while the phone's animations are off"
+                    else "Liquid glass, wallpaper blur, gooey menus and a search that drips from the camera",
                     Icons.Outlined.WaterDrop,
                     settings.fluidDesign,
                 ) { put(Keys.fluidDesign, it) }
@@ -877,7 +917,19 @@ fun SettingsScreen(settings: Settings, onBack: () -> Unit) {
             item {
                 val userData by prefs.userData.collectAsStateWithLifecycle(UserData())
                 val count = userData.locked.size
-                ClickRow("App lock", if (count == 0) "Ask for your fingerprint, face or PIN before an app opens" else if (count == 1) "1 app locked" else "$count apps locked", Icons.Outlined.Lock) {
+                // Re-checked on every return to Settings: the screen lock may have been set or removed meanwhile.
+                var secure by remember { mutableStateOf(AppLock.canLock(context)) }
+                LifecycleResumeEffect(Unit) {
+                    secure = AppLock.canLock(context)
+                    onPauseOrDispose {}
+                }
+                val subtitle = when {
+                    count == 0 -> "Ask for your fingerprint, face or PIN before an app opens"
+                    !secure -> "Paused until you set a screen lock · ${if (count == 1) "1 app" else "$count apps"} on the list"
+                    count == 1 -> "1 app locked"
+                    else -> "$count apps locked"
+                }
+                ClickRow("App lock", subtitle, Icons.Outlined.Lock) {
                     showLocked = true
                 }
             }
@@ -1066,6 +1118,8 @@ private fun LockedAppsDialog(onDismiss: () -> Unit) {
                 Text(
                     if (secure) {
                         "Locked apps ask for your fingerprint, face or PIN when you open them from Fluid AI, and stay open to you until the screen turns off. Notifications and Recents can still open them."
+                    } else if (userData.locked.isNotEmpty()) {
+                        "App lock is paused: this phone has no screen lock (PIN, pattern or password), so there is nothing to check it's you against and locked apps open without asking. Set a screen lock and your ${userData.locked.size} locked ${if (userData.locked.size == 1) "app is" else "apps are"} guarded again straight away."
                     } else {
                         "Set a screen lock (PIN, pattern or password) on your phone first — app lock uses it to check it's you."
                     },
@@ -1174,14 +1228,21 @@ private fun SwitchRow(
 }
 
 @Composable
-private fun ClickRow(title: String, subtitle: String?, icon: ImageVector, onClick: () -> Unit) {
+private fun ClickRow(title: String, subtitle: String?, icon: ImageVector, dot: Boolean = false, onClick: () -> Unit) {
     if (!settingsMatch(title, subtitle)) return
     ListItem(
         headlineContent = { Text(title) },
         supportingContent = subtitle?.let { { Text(it) } },
         leadingContent = { IconBadge(icon, title) },
         trailingContent = {
-            Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f))
+            // A quiet "something new here" mark, instead of a pop-up over the home screen.
+            if (dot) androidx.compose.foundation.layout.Row(verticalAlignment = Alignment.CenterVertically) {
+                androidx.compose.foundation.layout.Box(
+                    Modifier.size(8.dp).background(MaterialTheme.colorScheme.primary, androidx.compose.foundation.shape.CircleShape),
+                )
+                androidx.compose.foundation.layout.Spacer(Modifier.size(8.dp))
+                Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f))
+            } else Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f))
         },
         colors = androidx.compose.material3.ListItemDefaults.colors(containerColor = androidx.compose.ui.graphics.Color.Transparent),
         modifier = Modifier.pourIn().settingsTile().clickable(onClick = onClick),
@@ -1490,7 +1551,7 @@ private fun BackupSection() {
                 TextButton(onClick = {
                     candidate = null
                     val act = activity ?: return@TextButton
-                    scope.launch {
+                    fun run() = scope.launch {
                         busy = "Restoring…"
                         try {
                             val bound = WidgetRestore.bindForRestore(context, backup.widgets, ask)
@@ -1500,6 +1561,19 @@ private fun BackupSection() {
                         } catch (e: Exception) {
                             busy = null
                             problem = (e as? BackupException)?.message ?: "Couldn't restore. Nothing was changed."
+                        }
+                    }
+                    // A restore replaces the locked-apps list too, so it could quietly unlock everything. While any
+                    // app is locked, it takes the same fingerprint, face or PIN as removing a lock; no unlock, no restore.
+                    if (AppLock.locked.value.isEmpty()) {
+                        run()
+                    } else {
+                        AppLock.authenticate(act, "Restore a backup") { ok ->
+                            if (ok) {
+                                run()
+                            } else {
+                                SystemActions.toast(context, "Not restored — app lock wasn't unlocked")
+                            }
                         }
                     }
                 }) { Text("Restore") }

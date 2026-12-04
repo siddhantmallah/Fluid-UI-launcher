@@ -5,6 +5,9 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.Looper
 import android.os.SystemClock
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -14,6 +17,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.abs
 import kotlin.math.sqrt
 
@@ -30,6 +35,46 @@ object FluidSensors {
         internal set
     var bright by mutableStateOf(false)
         internal set
+}
+
+/**
+ * Sensor events arrive here, off the main thread: at game rate the gravity and motion sensors deliver ~100 events
+ * a second between them, and on the main thread each one queued behind (and between) frames. Only the smoothed
+ * result is handed to the main thread, and only when it actually moved. One thread for the whole process.
+ */
+private val sensorHandler: Handler by lazy {
+    Handler(HandlerThread("kite-sensors").apply { start() }.looper)
+}
+
+/**
+ * Carries values from the sensor thread to Compose state on the main thread. Posts are coalesced (at most one
+ * pending tilt), and once [stop]ped nothing late lands: [stop] and the posted work both run on the main thread.
+ */
+private class SensorRelay {
+    private val main = Handler(Looper.getMainLooper())
+    private var live = true
+    private val tilt = AtomicReference<Offset?>(null)
+    private val tiltPosted = AtomicBoolean(false)
+    private val applyTilt = Runnable {
+        tiltPosted.set(false)
+        val next = tilt.getAndSet(null)
+        if (live && next != null) FluidSensors.tilt = next
+    }
+
+    fun tilt(value: Offset) {
+        tilt.set(value)
+        if (tiltPosted.compareAndSet(false, true)) main.post(applyTilt)
+    }
+
+    fun bright(value: Boolean) = main.post { if (live) FluidSensors.bright = value }
+
+    fun run(block: () -> Unit) = main.post { if (live) block() }
+
+    /** Main thread only. */
+    fun stop() {
+        live = false
+        main.removeCallbacks(applyTilt)
+    }
 }
 
 @Composable
@@ -57,6 +102,10 @@ fun FluidSensorEffect(enabled: Boolean, onShake: () -> Unit, paused: Boolean = f
         var peaks = 0
         var lastPeak = 0L
         var lastShake = 0L
+        // Everything above is only touched on the sensor thread; this is the last value handed to Compose.
+        var published = FluidSensors.tilt
+        var bright = FluidSensors.bright
+        val relay = SensorRelay()
 
         val listener = object : SensorEventListener {
             override fun onSensorChanged(e: SensorEvent) {
@@ -75,8 +124,10 @@ fun FluidSensorEffect(enabled: Boolean, onShake: () -> Unit, paused: Boolean = f
                         fy += ((y - baseY) * 2.4f - fy) * 0.2f
                         val next = Offset((-fx).coerceIn(-1f, 1f), fy.coerceIn(-1f, 1f))
                         // Ignore sensor noise, so a phone lying still causes no redraws at all.
-                        val now = FluidSensors.tilt
-                        if (abs(next.x - now.x) > 0.006f || abs(next.y - now.y) > 0.006f) FluidSensors.tilt = next
+                        if (abs(next.x - published.x) > 0.006f || abs(next.y - published.y) > 0.006f) {
+                            published = next
+                            relay.tilt(next)
+                        }
                     }
                     Sensor.TYPE_LINEAR_ACCELERATION -> {
                         val m = sqrt(e.values[0] * e.values[0] + e.values[1] * e.values[1] + e.values[2] * e.values[2])
@@ -87,26 +138,32 @@ fun FluidSensorEffect(enabled: Boolean, onShake: () -> Unit, paused: Boolean = f
                             if (peaks >= 3 && t - lastShake > 1500) {
                                 lastShake = t
                                 peaks = 0
-                                shake()
+                                relay.run { shake() }
                             }
                         }
                     }
                     Sensor.TYPE_LIGHT -> {
                         val lux = e.values[0]
                         // Hysteresis so it doesn't flicker at the edge.
-                        if (!FluidSensors.bright && lux > 9000f) FluidSensors.bright = true
-                        else if (FluidSensors.bright && lux < 4000f) FluidSensors.bright = false
+                        val next = if (!bright && lux > 9000f) true else if (bright && lux < 4000f) false else bright
+                        if (next != bright) {
+                            bright = next
+                            relay.bright(next)
+                        }
                     }
                 }
             }
 
             override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
         }
-        gravity?.let { sm.registerListener(listener, it, SensorManager.SENSOR_DELAY_GAME) }
-        motion?.let { sm.registerListener(listener, it, SensorManager.SENSOR_DELAY_GAME) }
-        light?.let { sm.registerListener(listener, it, SensorManager.SENSOR_DELAY_NORMAL) }
+        // Game rate stays: the smoothing above is tuned per sample at that rate, and the UI rate (~16 Hz) would
+        // make the wallpaper drift visibly steppier and could miss the short peaks of a shake.
+        gravity?.let { sm.registerListener(listener, it, SensorManager.SENSOR_DELAY_GAME, sensorHandler) }
+        motion?.let { sm.registerListener(listener, it, SensorManager.SENSOR_DELAY_GAME, sensorHandler) }
+        light?.let { sm.registerListener(listener, it, SensorManager.SENSOR_DELAY_NORMAL, sensorHandler) }
         onPauseOrDispose {
             sm.unregisterListener(listener)
+            relay.stop()
             FluidSensors.tilt = Offset.Zero
         }
     }

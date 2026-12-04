@@ -618,6 +618,7 @@ internal fun AppsStep(
     onPlace: (Boolean) -> Unit,
     source: PickSource,
     picking: Boolean,
+    usageOn: Boolean,
     onPickForMe: () -> Unit,
     onClear: () -> Unit,
     onToggle: (String) -> Unit,
@@ -638,7 +639,11 @@ internal fun AppsStep(
         if (q.isEmpty()) ordered else ordered.filter { it.label.contains(q, ignoreCase = true) }
     }
     Sheet(g, scrollable = false) {
-        SheetHeader("Apps", "Your apps", "Up to $MAX_APPS for your home screen. Everything else lives in the app drawer.")
+        SheetHeader(
+            "Your apps",
+            "Bring your home screen over",
+            "Your old launcher keeps its layout private, so Fluid AI rebuilds it from the apps you use. Change anything below.",
+        )
         Spacer(Modifier.height(12.dp))
         LazyVerticalGrid(
             columns = GridCells.Adaptive(80.dp),
@@ -646,7 +651,7 @@ internal fun AppsStep(
             modifier = Modifier.fillMaxWidth().weight(1f),
         ) {
             item(span = { GridItemSpan(maxLineSpan) }, key = "pick") {
-                PickForMeCard(source, picking, onPickForMe, Modifier.padding(bottom = 10.dp))
+                PickForMeCard(source, picking, usageOn, onPickForMe, Modifier.padding(bottom = 10.dp))
             }
             item(span = { GridItemSpan(maxLineSpan) }, key = "place") {
                 ToggleRow(
@@ -711,13 +716,16 @@ internal fun AppsStep(
 }
 
 @Composable
-private fun PickForMeCard(source: PickSource, picking: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+private fun PickForMeCard(source: PickSource, picking: Boolean, usageOn: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val cs = MaterialTheme.colorScheme
     val interaction = remember { MutableInteractionSource() }
-    val line = when (source) {
-        PickSource.None -> "Up to $MAX_APPS apps you'll actually use, chosen and placed for you"
-        PickSource.Usage -> "Picked from what you used most in the last two weeks. Tap to pick again."
-        PickSource.Defaults -> "Your essentials and popular apps. Allow Usage access for picks based on what you use."
+    val title = if (source == PickSource.Usage || usageOn) "Rebuild from my apps" else "Use the apps I use most"
+    val line = when {
+        picking -> "Looking at the apps on this phone…"
+        source == PickSource.Usage -> "Rebuilt from what you used most in the last two weeks. Tap to do it again."
+        !usageOn -> "Tap and allow Usage access: the apps you really use, in place of these common picks."
+        source == PickSource.Defaults -> "Not much use recorded yet, so these are your essentials and popular apps."
+        else -> "Up to $MAX_APPS apps you'll actually use, chosen and placed for you"
     }
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -743,7 +751,7 @@ private fun PickForMeCard(source: PickSource, picking: Boolean, onClick: () -> U
         }
         Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
             Text(
-                "Pick for me",
+                title,
                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                 color = cs.onPrimaryContainer,
             )

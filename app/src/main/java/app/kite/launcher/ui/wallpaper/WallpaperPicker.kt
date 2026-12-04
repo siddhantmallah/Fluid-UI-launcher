@@ -513,8 +513,8 @@ private fun PreviewScreen(item: WallpaperItem, you: YouColors, onClose: () -> Un
                     is VideoItem -> when (VideoWallpapers.save(appContext, item.uri, target)) {
                         null -> {
                             if (VideoWallpapers.isActive(appContext)) {
-                                // Already our live wallpaper: the engine switches to the new video by itself.
-                                SystemActions.toast(appContext, "Video wallpaper updated")
+                                // Already our live wallpaper: the engine switches to the new video by itself, which
+                                // is all the confirmation needed.
                             } else if (!VideoWallpapers.requestApply(context)) {
                                 failure = "This phone doesn't support live wallpapers."
                             }

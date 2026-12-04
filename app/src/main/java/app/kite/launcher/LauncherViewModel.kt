@@ -31,6 +31,7 @@ import app.kite.launcher.data.folderRef
 import app.kite.launcher.data.isWidgetLike
 import android.content.pm.ShortcutInfo
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -125,7 +126,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         val byKey = list.associateBy { it.key }
         val mine = data.drawerGroups.map { g -> DrawerGroup(g.id, g.name, g.keys.mapNotNull(byKey::get), generated = false) }
             .filter { it.apps.isNotEmpty() }
-        val generated = if (s.autoGroups) AppGroups.generate(list).filter { gen -> mine.none { it.name.equals(gen.name, ignoreCase = true) } } else emptyList()
+        // Generated groups show on the Personal tab, so Private Space apps stay out of them.
+        val generated = if (s.autoGroups) AppGroups.generate(list.filter { it.entry.profile != ProfileKind.Private }).filter { gen -> mine.none { it.name.equals(gen.name, ignoreCase = true) } } else emptyList()
         mine + generated
     }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
@@ -135,12 +137,29 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     init {
         viewModelScope.launch {
+            prefs.pinDefaultsProfile()
             fallbackPackages.value = withContext(Dispatchers.IO) { repo.defaultFavoritePackages() } + "com.android.vending"
             seedHomeIfNeeded()
             centreClocksOnce()
             val layout = prefs.userData.first().layout
             // Widgets saved in other context homes stay bound too.
             widgets.cleanup(layout.widgetIds() + prefs.contextWidgetIds())
+            // A smaller grid used to leave icons past the new edge, drawn on top of each other or cut off, and dock
+            // apps past the last column hidden (and dropped at the next dock edit). Fit them in whenever it changes.
+            // (The saved settings, not [settings]: that one starts at the built-in defaults before they load.)
+            prefs.settings.map { it.homeColumns to it.homeRows }.distinctUntilChanged().collect { (c, r) ->
+                prefs.updateHome { it.reflow(c, r) }
+            }
+        }
+        // Icons of uninstalled apps: Android stops listing the app, but the home screen still held its cell, folder
+        // slot or dock slot as an invisible item, so a drop, a resize or a new widget bounced off empty-looking space.
+        // Once the app list settles, anything Android confirms is gone for good comes off the layout.
+        viewModelScope.launch {
+            repo.apps.collectLatest { list ->
+                if (list.isEmpty()) return@collectLatest
+                delay(2_000)
+                pruneUninstalled(list.mapTo(HashSet()) { it.key })
+            }
         }
         // Context homes: swap to the Morning / Work / Evening / Weekend layout when the context changes.
         viewModelScope.launch {
@@ -313,12 +332,11 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         if (item.type == ItemType.Shortcut) repo.unpinShortcut(item)
         prefs.updateHome { layout ->
             // Apps and folders can come back with a shake (widgets can't — their data is gone).
+            val after = layout.remove(item.id)
             if (item.type == ItemType.App || item.type == ItemType.Folder) {
-                undoSnapshot = layout
-                undoWhat = "removing ${if (item.type == ItemType.Folder) "\"${item.folderName}\"" else "that app"}"
-                _canUndoTidy.value = true
+                rememberUndo(layout, after, "removing ${if (item.type == ItemType.Folder) "\"${item.folderName}\"" else "that app"}")
             }
-            layout.remove(item.id)
+            after
         }
     }
 
@@ -365,17 +383,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             val taken = if (payload is DragPayload.FromFolder) takeOutOfFolder(current, payload) else current
             val w = payload.spanW.coerceIn(1, cols)
             val h = payload.spanH.coerceIn(1, rows)
-            // Leftovers of apps that are gone (uninstalled, or in a profile that's no longer there) aren't drawn on
-            // the home screen, but they still held their cells: dropping on that empty-looking spot sent the icon
-            // somewhere else. The spot looks free, so it is: the invisible leftover makes way.
-            val present = apps.value.mapTo(HashSet()) { it.key }
-            val layout = if (present.isEmpty()) {
-                taken
-            } else {
-                taken.items
-                    .filter { it.type == ItemType.App && it.ref !in present && it.page == page && it.overlaps(x, y, w, h) }
-                    .fold(taken) { l, ghost -> l.remove(ghost.id) }
-            }
+            // (Icons of uninstalled apps no longer hold cells here: [pruneUninstalled] takes them off the layout.)
+            val layout = taken
             val except = (payload as? DragPayload.FromWorkspace)?.item?.id
             // Dropping an app onto an app makes a folder; onto a folder adds it — like Pixel.
             val occupant = layout.items.firstOrNull { it.page == page && it.id != except && it.overlaps(x, y, 1, 1) }
@@ -435,7 +444,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     /** Lets on-device AI suggest a better folder name when the category guess was generic. */
     private fun nameFolderWithAi(folderId: Long, keys: List<String>) = viewModelScope.launch {
         val members = keys.mapNotNull { k -> apps.value.firstOrNull { it.key == k } }
-        val labels = members.map { it.label }
+        // Private Space apps never go into an AI prompt, not even as a name.
+        val labels = members.filter { it.entry.profile != ProfileKind.Private }.map { it.label }
         // Instant offline guess first (re-evaluated as apps are added), then let Gemini Nano refine it.
         val suggestion = KiteAI.folderName(labels) ?: AppGroups.nameFor(members) ?: return@launch
         prefs.updateHome { l ->
@@ -542,16 +552,71 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     private fun nameDockFolderWithAi(slot: Int, keys: List<String>) = viewModelScope.launch {
-        val labels = keys.mapNotNull { k -> apps.value.firstOrNull { it.key == k }?.label }
+        val labels = keys.mapNotNull { k -> apps.value.firstOrNull { it.key == k }?.takeIf { it.entry.profile != ProfileKind.Private }?.label }
         val suggestion = KiteAI.folderName(labels) ?: return@launch
         updateDockFolder(slot) { name, current ->
             if (name == "Folder" || AppGroups.isGeneratedName(name)) dockFolderKey(suggestion, current) else dockFolderKey(name, current)
         }
     }
 
+    /**
+     * Setup's home-screen rebuild: puts [keys] into the dock's empty slots, in order, the way most phones start
+     * (phone, messages, browser, camera). An app already in the dock is left alone; one sitting on the home grid
+     * moves down into the dock. Returns the keys that are now in the dock.
+     */
+    suspend fun fillEmptyDock(keys: List<String>): Set<String> {
+        var docked = emptySet<String>()
+        prefs.updateHome { layout ->
+            val slots = layout.dockSlots(cols).toMutableList()
+            var l = layout
+            val inDock = slots.filterNotNull().toMutableSet()
+            for (key in keys) {
+                if (key in inDock) continue
+                val free = slots.indexOfFirst { it == null }
+                if (free < 0) break
+                l.items.firstOrNull { it.type == ItemType.App && it.ref == key }?.let { l = l.remove(it.id) }
+                slots[free] = key
+                inDock += key
+            }
+            docked = keys.filterTo(HashSet()) { it in inDock }
+            l.copy(dock = slots)
+        }
+        return docked
+    }
+
+    private suspend fun pruneUninstalled(present: Set<String>) {
+        val missing = prefs.homeLayout().appKeys() - present
+        if (missing.isEmpty()) return
+        val gone = withContext(Dispatchers.IO) { missing.filterTo(HashSet()) { repo.isGone(it) } }
+        if (gone.isNotEmpty()) prefs.updateHome { it.withoutApps(gone) }
+    }
+
     // ---- Fluid AI: tidy up, undo -------------------------------------------------------------------
+    private companion object {
+        /** How long after a removal or Tidy up a shake still undoes it. */
+        const val SHAKE_UNDO_MS = 30_000L
+    }
+
     private var undoSnapshot: HomeLayout? = null
+    /** The home screen right after the change [undoSnapshot] undoes: anything else changed since → no undo. */
+    private var undoAfter: HomeLayout? = null
+    private var undoAt = 0L
     private var undoWhat = ""
+
+    private fun rememberUndo(before: HomeLayout, after: HomeLayout, what: String) {
+        undoSnapshot = before
+        undoAfter = after
+        undoAt = android.os.SystemClock.elapsedRealtime()
+        undoWhat = what
+        _canUndoTidy.value = true
+    }
+
+    private fun forgetUndo() {
+        undoSnapshot = null
+        undoAfter = null
+        undoWhat = ""
+        _canUndoTidy.value = false
+    }
     private val _canUndoTidy = kotlinx.coroutines.flow.MutableStateFlow(false)
     val canUndoTidy: StateFlow<Boolean> = _canUndoTidy
 
@@ -627,27 +692,36 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                     }
                 }
             }
-            if (l != before) {
-                undoSnapshot = before
-                undoWhat = "tidy up"
-            }
+            if (l != before) rememberUndo(before, l, "tidy up")
             l
         }
-        _canUndoTidy.value = sorted > 0
         toast(if (sorted == 0) "Already tidy — every app is in its category folder" else "✦ Sorted $sorted app${if (sorted == 1) "" else "s"} into category folders")
         prefs.homeLayout().items.filter { it.id in touched && it.type == ItemType.Folder }.forEach { nameFolderWithAi(it.id, it.folderKeys) }
     }
 
-    fun undoTidy() = undoLast()
+    fun undoTidy() = undoLast(fromShake = false)
 
-    /** Puts the home screen back as it was before the last Tidy up or removal (also: shake the phone). */
-    fun undoLast() = viewModelScope.launch {
+    /**
+     * Puts the home screen back as it was before the last Tidy up or removal (also: shake the phone).
+     *
+     * Only while nothing else on the home screen changed since: the snapshot is the whole layout, so restoring it
+     * later would quietly throw away icons moved or added in between. A shake also has to come within
+     * [SHAKE_UNDO_MS], so a phone jostled in a bag hours later doesn't roll anything back.
+     */
+    fun undoLast(fromShake: Boolean = true) = viewModelScope.launch {
         val before = undoSnapshot ?: return@launch
-        prefs.updateHome { before }
-        toast("Undid ${undoWhat.ifBlank { "last change" }}")
-        undoSnapshot = null
-        undoWhat = ""
-        _canUndoTidy.value = false
+        val expected = undoAfter
+        val what = undoWhat
+        if (fromShake && android.os.SystemClock.elapsedRealtime() - undoAt > SHAKE_UNDO_MS) {
+            forgetUndo()
+            return@launch
+        }
+        var undone = false
+        prefs.updateHome { current ->
+            if (expected == null || current == expected) { undone = true; before } else current
+        }
+        forgetUndo()
+        if (undone) toast("Undid ${what.ifBlank { "last change" }}")
     }
 
     // ---- folders ------------------------------------------------------------------------------------
@@ -816,7 +890,10 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         prefs.rename(app.key, label?.takeIf { it.isNotBlank() && it != app.entry.label })
     }
 
-    private fun rank(pool: List<AppItem>, stats: Map<String, LaunchStat>, usage: Map<String, Double>, fallback: List<String>): List<AppItem> {
+    private fun rank(all: List<AppItem>, stats: Map<String, LaunchStat>, usage: Map<String, Double>, fallback: List<String>): List<AppItem> {
+        // Private Space apps are only ever shown in the drawer's own Private Space section: a suggestion in the dock,
+        // the drawer or search would tell anyone holding the phone what's in there (and that it's in use).
+        val pool = all.filter { it.entry.profile != ProfileKind.Private }
         val now = System.currentTimeMillis()
         val scored = pool.mapNotNull { app ->
             val own = stats[app.key]?.let { s -> s.count / (1.0 + (now - s.lastLaunch).coerceAtLeast(0) / 86_400_000.0) } ?: 0.0

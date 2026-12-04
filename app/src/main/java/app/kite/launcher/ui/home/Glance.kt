@@ -76,6 +76,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.kite.launcher.data.Settings
 import app.kite.launcher.data.homeDest
@@ -409,17 +410,22 @@ internal fun rememberWeatherState(enabled: Boolean): State<Weather?> {
 
 // ---- system state as Compose state ------------------------------------------------------------
 
+/**
+ * Listens for [actions] only while home is started (on screen or about to be). In the background nothing here is
+ * drawn, so a minute tick or a battery change would only wake the process for nothing. Every caller re-reads the
+ * current value when it registers (the sticky intent, or a fresh read for null), so coming back is always current.
+ */
 @Composable
 private fun rememberReceiver(actions: List<String>, onReceive: (Intent?) -> Unit) {
     val context = LocalContext.current
-    DisposableEffect(context, actions) {
+    LifecycleStartEffect(context, actions) {
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(c: Context?, intent: Intent?) = onReceive(intent)
         }
         val filter = IntentFilter().apply { actions.forEach(::addAction) }
         val sticky = ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
         onReceive(sticky)
-        onDispose { context.unregisterReceiver(receiver) }
+        onStopOrDispose { runCatching { context.unregisterReceiver(receiver) } }
     }
 }
 

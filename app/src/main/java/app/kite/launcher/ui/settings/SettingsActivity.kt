@@ -25,7 +25,7 @@ class SettingsActivity : ComponentActivity() {
             }
             KiteTheme(settings) {
                 androidx.compose.runtime.CompositionLocalProvider(
-                    app.kite.launcher.ui.fluid.LocalFluid provides settings.fluidDesign,
+                    app.kite.launcher.ui.fluid.LocalFluid provides (settings.fluidDesign && !app.kite.launcher.ui.components.rememberReducedMotion()),
                     app.kite.launcher.ui.components.LocalIconPack provides settings.iconPack,
                     app.kite.launcher.ui.components.LocalIconShape provides settings.iconShape,
                     app.kite.launcher.ui.components.LocalIconLook provides settings.iconLook,

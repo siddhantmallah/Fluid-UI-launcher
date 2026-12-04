@@ -30,7 +30,15 @@ fun stackRef(index: Int, children: List<StackChild>): String =
 /** Separates parts inside [HomeItem.ref] for folders and shortcuts (never appears in names, keys or ids). */
 const val REF_SEP = '\u001F'
 
-fun folderRef(name: String, keys: List<String>): String = (listOf(name.replace(REF_SEP, ' ')) + keys).joinToString(REF_SEP.toString())
+/**
+ * A name typed by a person (folder, drawer group), made safe to store: the layout is saved as lines of
+ * tab-separated fields, so a tab or line break pasted into a name used to split a folder into broken items.
+ * Every control character (tabs, line breaks, the separators below) becomes a plain space.
+ */
+fun storableName(name: String): String =
+    buildString(name.length) { name.forEach { append(if (it.isISOControl()) ' ' else it) } }.trim()
+
+fun folderRef(name: String, keys: List<String>): String = (listOf(storableName(name)) + keys).joinToString(REF_SEP.toString())
 
 /** A folder can live in a dock slot too: the slot then holds this marker + the folder's name and apps. */
 const val DOCK_FOLDER = '\u0002'
@@ -40,7 +48,7 @@ fun dockFolderName(key: String): String = key.drop(1).substringBefore(REF_SEP).i
 fun dockFolderKeys(key: String): List<String> = key.drop(1).split(REF_SEP).drop(1).filter { it.isNotEmpty() }
 
 fun shortcutRef(packageName: String, id: String, userSerial: Long, label: String): String =
-    listOf(packageName, id, userSerial.toString(), label.replace(REF_SEP, ' ').replace('\t', ' ').replace('\n', ' ')).joinToString(REF_SEP.toString())
+    listOf(packageName, id, userSerial.toString(), storableName(label)).joinToString(REF_SEP.toString())
 
 /** Something placed on a home page, at cell (x, y) spanning w × h cells. */
 data class HomeItem(
@@ -174,6 +182,97 @@ data class HomeLayout(
         if (used.isEmpty() || used == used.indices.toList()) return this
         val map = used.withIndex().associate { (i, p) -> p to i }
         return copy(items = items.map { it.copy(page = map[it.page] ?: 0) })
+    }
+
+    /** Every app key the home screen refers to: apps, apps in folders, the dock and folders in the dock. */
+    fun appKeys(): Set<String> = buildSet {
+        items.forEach { if (it.type == ItemType.App) add(it.ref) else if (it.type == ItemType.Folder) addAll(it.folderKeys) }
+        dock.forEach { k -> if (k.isNullOrEmpty()) return@forEach; if (isDockFolder(k)) addAll(dockFolderKeys(k)) else add(k) }
+    }
+
+    /**
+     * The home screen without the apps in [gone] (uninstalled ones): their icons go, folders lose them (a folder
+     * left with one app becomes that app, an empty one goes), and their dock slots empty out.
+     */
+    fun withoutApps(gone: Set<String>): HomeLayout {
+        if (gone.isEmpty()) return this
+        val kept = items.mapNotNull { item ->
+            when (item.type) {
+                ItemType.App -> item.takeIf { it.ref !in gone }
+                ItemType.Folder -> {
+                    val keys = item.folderKeys
+                    val left = keys.filter { it !in gone }
+                    when {
+                        left.size == keys.size -> item
+                        left.isEmpty() -> null
+                        left.size == 1 -> item.copy(type = ItemType.App, ref = left.single())
+                        else -> item.copy(ref = folderRef(item.folderName, left))
+                    }
+                }
+                else -> item
+            }
+        }
+        val slots = dock.map { k ->
+            when {
+                k.isNullOrEmpty() -> k
+                isDockFolder(k) -> {
+                    val keys = dockFolderKeys(k)
+                    val left = keys.filter { it !in gone }
+                    when {
+                        left.size == keys.size -> k
+                        left.isEmpty() -> null
+                        left.size == 1 -> left.single()
+                        else -> dockFolderKey(dockFolderName(k), left)
+                    }
+                }
+                k in gone -> null
+                else -> k
+            }
+        }
+        return copy(items = kept, dock = slots)
+    }
+
+    /**
+     * The home screen fitted to a [cols] × [rows] grid, after the grid got smaller. Items that still fit stay
+     * exactly where they are; the rest (now off the edge, or too big) shrink to the grid and move to the nearest
+     * free spot on their page, else onto a new page. Dock apps beyond the last column fill empty dock slots, then
+     * go to the home screen. Nothing is lost, and a grid that already fits is returned unchanged.
+     */
+    fun reflow(cols: Int, rows: Int): HomeLayout {
+        if (cols < 1 || rows < 1) return this
+        val overflowDock = dock.drop(cols).filterNot { it.isNullOrEmpty() }
+        val itemsFit = items.all { it.x >= 0 && it.y >= 0 && it.x + it.w <= cols && it.y + it.h <= rows }
+        if (itemsFit && overflowDock.isEmpty()) return this
+
+        // Dock: the overflow fills empty visible slots first.
+        val visible = dockSlots(cols).toMutableList()
+        val homeless = ArrayDeque(overflowDock.filterNotNull())
+        for (i in visible.indices) if (visible[i] == null && homeless.isNotEmpty()) visible[i] = homeless.removeFirst()
+
+        // Items: keep the ones that still fit, in reading order; re-place the rest.
+        var out = HomeLayout(dock = visible)
+        val moved = mutableListOf<HomeItem>()
+        for (item in items.sortedWith(compareBy({ it.page }, { it.y }, { it.x }))) {
+            val w = item.w.coerceIn(1, cols)
+            val h = item.h.coerceIn(1, rows)
+            if (w == item.w && h == item.h && out.fits(item.x, item.y, w, h, cols, rows, page = item.page)) {
+                out = out.copy(items = out.items + item)
+            } else {
+                moved += item.copy(w = w, h = h)
+            }
+        }
+        for (item in moved) {
+            val near = out.nearestSpot(item.w, item.h, cols, rows, item.x.coerceAtMost(cols - item.w), item.y.coerceAtMost(rows - item.h), page = item.page)
+            val spot = near?.let { Spot(item.page, it.first, it.second) } ?: out.firstSpotAnyPage(item.w, item.h, cols, rows)
+                ?: Spot(out.pageCount, 0, 0)
+            out = out.copy(items = out.items + item.copy(x = spot.x, y = spot.y, page = spot.page))
+        }
+        // Dock apps (or dock folders) with no slot left land on the home screen.
+        for (key in homeless) {
+            val spot = out.firstSpotAnyPage(1, 1, cols, rows) ?: Spot(out.pageCount, 0, 0)
+            out = if (isDockFolder(key)) out.add(ItemType.Folder, key.drop(1), spot) else out.add(ItemType.App, key, spot)
+        }
+        return out.compactPages()
     }
 
     fun dockSlots(count: Int): List<String?> = List(count) { dock.getOrNull(it)?.takeIf { k -> k.isNotEmpty() } }
