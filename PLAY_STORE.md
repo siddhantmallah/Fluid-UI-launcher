@@ -95,6 +95,13 @@ Full description draft:
   - Not user data, but listed in the privacy policy: Wikimedia Commons wallpaper photo lists / downloads
     (no personal data), the terminal's `myip` request to ipify (user-run; ipify sees the IP like any
     server), and Google Play in-app update checks (Play's own service).
+  - **Why "not shared"** (decided 2026-12-04): every service that receives location or address data
+    (Android's Geocoder, run by Google Play services or the phone maker; Open-Meteo; OSRM / TomTom; Photon)
+    only answers the app's own request and keeps nothing for the developer: Play's *service provider*
+    exemption, and for address search also the *user-initiated action* exemption. Only coarse location is
+    requested, so it's *Approximate*, not Precise. Drive times send the approximate current location plus the
+    saved place's coordinates on each refresh (at most every ~10 min) — covered by Address + Approximate
+    location. If a feature ever sends data to a service for its own use (ads, analytics), this changes.
   - Everything else (contacts, calendar, app activity, notifications): *not collected* (on-device only).
   - Data encrypted in transit: Yes (HTTPS). Users can request deletion: not applicable (nothing stored).
 

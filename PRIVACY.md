@@ -31,14 +31,18 @@ sent over the internet.
 - **Place name** (Today card, with weather or drive times on and location allowed): to show the area you
   are in (for example "Koramangala, Bengaluru"), your rounded location (about 1 km) is turned into a place
   name by Android's built-in geocoder. On most phones that geocoder is provided by Google Play services,
-  which may look the coordinates up online under Google's privacy policy. The name is kept on your phone
+  which may look the coordinates up online under Google's privacy policy; on phones without Google services
+  it is the phone maker's own location service, if the phone has one. The name is kept on your phone
   for a day; phones without a geocoder simply show no place name.
-- **Drive times** (At a Glance, if you add a place): the start and end coordinates are sent to the
-  free OSRM routing service, or to TomTom if you add your own TomTom key. Turning an address into
-  coordinates uses Android's built-in geocoder.
+- **Drive times** (At a Glance, if you add a place): your approximate current location and the coordinates
+  of the place (for example your home or work) are sent to the free
+  [OSRM](https://project-osrm.org/) routing service, or to TomTom if you add your own TomTom key, each time
+  the drive time refreshes (at most about every 10 minutes while it is showing). No identifier is sent.
+  Turning a typed address into coordinates uses Android's built-in geocoder (see Place name above).
 - **Home and work address search** (Settings, if you set a home or work place): the text you type is
   sent to [Photon](https://photon.komoot.io/), an OpenStreetMap address search, and to Android's
-  built-in geocoder to suggest matching places. To list nearby places first, your approximate location
+  built-in geocoder (Google Play services on most phones, or the phone maker's service on phones without
+  Google) to suggest matching places. To list nearby places first, your approximate location
   (rounded to about 100 m) is sent with it. When you check the spot on the map, map tiles for that area
   come from [OpenStreetMap](https://www.openstreetmap.org/), and moving the pin sends its coordinates to
   Photon to look up the address there. The place you pick is saved only on your phone.
