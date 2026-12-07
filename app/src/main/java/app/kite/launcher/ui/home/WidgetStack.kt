@@ -1,13 +1,16 @@
 package app.kite.launcher.ui.home
 
 import android.content.Context
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.Composable
@@ -22,10 +25,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import app.kite.launcher.data.HomeEditor
 import app.kite.launcher.data.HomeItem
@@ -33,6 +43,7 @@ import app.kite.launcher.data.ItemType
 import app.kite.launcher.data.StackChild
 import app.kite.launcher.kite
 import app.kite.launcher.ui.widgets.builtinLabel
+import app.kite.launcher.widgets.widgetCornerRadius
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.drop
@@ -85,13 +96,26 @@ fun WidgetStack(item: HomeItem, editing: Boolean, content: @Composable (StackChi
             awake = false
         }
     }
-    val dots = animateFloatAsState(if (awake) 1f else 0f, spring(stiffness = 300f), label = "stackDots")
+    // At rest they stay faintly visible, so a stack can be told apart from a single widget.
+    val dots = animateFloatAsState(if (awake) 1f else 0.4f, spring(stiffness = 300f), label = "stackDots")
+    // While editing, the frame's right handle sits on the edge: the dots move in, clear of it.
+    val dotsEnd by animateDpAsState(if (editing) 22.dp else 8.dp, label = "stackDotsEnd")
 
+    // The stack is masked to the widgets' own rounded shape (they sit 4 dp in from the cell edges), so a widget
+    // sliding in or out never shows the pager's hard, square edge.
+    val density = LocalDensity.current
+    val mask = remember(density) { InsetRoundedShape(with(density) { 4.dp.toPx() }, widgetCornerRadius(context)) }
     Box(Modifier.fillMaxSize()) {
         VerticalPager(
             state = pager,
-            modifier = Modifier.fillMaxSize(),
-            beyondViewportPageCount = 0,
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    clip = true
+                    shape = mask
+                },
+            // The neighbours stay composed, so a flip doesn't stall on its first frame attaching the next widget.
+            beyondViewportPageCount = 1,
         ) { page ->
             Box(
                 Modifier
@@ -108,7 +132,17 @@ fun WidgetStack(item: HomeItem, editing: Boolean, content: @Composable (StackChi
                 children.getOrNull(page)?.let { content(it) }
             }
         }
-        StackDots({ pager.currentPage + pager.currentPageOffsetFraction }, children.size, { dots.value }, Modifier.align(Alignment.CenterEnd))
+        StackDots({ pager.currentPage + pager.currentPageOffsetFraction }, children.size, { dots.value }, Modifier.align(Alignment.CenterEnd).padding(end = dotsEnd))
+    }
+}
+
+/** A rounded rectangle [inset] px in from the bounds on every side. */
+private class InsetRoundedShape(private val inset: Float, private val radius: Float) : Shape {
+    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
+        val w = (size.width - inset * 2).coerceAtLeast(0f)
+        val h = (size.height - inset * 2).coerceAtLeast(0f)
+        val r = minOf(radius, w / 2f, h / 2f)
+        return Outline.Rounded(RoundRect(Rect(inset, inset, inset + w, inset + h), CornerRadius(r)))
     }
 }
 
@@ -118,12 +152,15 @@ private fun StackDots(position: () -> Float, count: Int, alpha: () -> Float, mod
     val color = Color.White
     Canvas(
         modifier
-            .padding(end = 3.dp)
-            .size(8.dp, (10 * count + 8).dp)
+            .padding(top = 10.dp, bottom = 10.dp)
+            .width(8.dp)
+            .heightIn(max = (10 * count + 8).dp)
+            .fillMaxHeight()
             .graphicsLayer { this.alpha = alpha() },
     ) {
         val dot = 5.dp.toPx()
-        val gap = 10.dp.toPx()
+        // Many widgets in a short stack: the dots close up so they all fit.
+        val gap = if (count > 1) minOf(10.dp.toPx(), (size.height - dot * 2) / (count - 1)).coerceAtLeast(dot * 0.9f) else 0f
         val x = size.width / 2
         val top = (size.height - gap * (count - 1)) / 2
         for (i in 0 until count) drawCircle(color.copy(alpha = 0.45f), dot / 2, Offset(x, top + gap * i))

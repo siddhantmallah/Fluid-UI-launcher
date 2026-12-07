@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.pm.LauncherApps
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Outline
 import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
@@ -22,6 +23,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
+import android.view.ViewOutlineProvider
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.core.content.ContextCompat
 import app.kite.launcher.system.AppLock
@@ -79,6 +81,71 @@ class KiteWidgetHostView(context: Context) : AppWidgetHostView(context) {
     }
     private val coverRect = RectF()
     private var cachedLabel: String? = null
+
+    /** Every widget gets rounded corners, like on Pixel (see [widgetCornerRadius]). */
+    private val cornerRadius: Float = widgetCornerRadius(context)
+
+    init {
+        outlineProvider = object : ViewOutlineProvider() {
+            override fun getOutline(view: View, outline: Outline) {
+                val l = view.paddingLeft
+                val t = view.paddingTop
+                val r = view.width - view.paddingRight
+                val b = view.height - view.paddingBottom
+                if (r <= l || b <= t) return
+                outline.setRoundRect(l, t, r, b, minOf(cornerRadius, (r - l) / 2f, (b - t) / 2f))
+            }
+        }
+        clipToOutline = true
+    }
+
+    /** Rounds the widget's own background view (see [roundBackground]). */
+    private val backgroundOutline = object : ViewOutlineProvider() {
+        override fun getOutline(view: View, outline: Outline) {
+            if (view.width <= 0 || view.height <= 0) return
+            outline.setRoundRect(0, 0, view.width, view.height, minOf(cornerRadius, view.width / 2f, view.height / 2f))
+        }
+    }
+
+    override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+        super.onLayout(changed, left, top, right, bottom)
+        roundBackground()
+    }
+
+    /**
+     * Rounding this view's own edges isn't enough: many widgets (Gallery, older ones) draw a smaller, square card in
+     * the middle of their cell, and that card's corners stayed square. Like Pixel's launcher, find the widget's
+     * background — the view with id `background`, or else the shallowest big view with a background — and clip that to
+     * rounded corners too. Runs after every layout, since a widget update can swap views.
+     */
+    private fun roundBackground() {
+        val bg = findBackground() ?: return
+        if (bg.outlineProvider !== backgroundOutline) {
+            bg.outlineProvider = backgroundOutline
+            bg.clipToOutline = true
+        } else {
+            bg.invalidateOutline()
+        }
+    }
+
+    private fun findBackground(): View? {
+        if (childCount == 0) return null
+        findViewById<View>(android.R.id.background)?.takeIf { it !== this && it.isShown }?.let { return it }
+        // Otherwise, level by level, the biggest visible view with a background, if it's a real card (a sixth of the
+        // widget or more). Gallery's white card sits three levels down, centred in a frame much bigger than itself.
+        val area = (width - paddingLeft - paddingRight).toLong() * (height - paddingTop - paddingBottom)
+        if (area <= 0) return null
+        var level: List<View> = (0 until childCount).map(::getChildAt)
+        repeat(5) {
+            level.filter { it.visibility == VISIBLE && it.background != null }
+                .maxByOrNull { it.width.toLong() * it.height }
+                ?.takeIf { it.width.toLong() * it.height >= area / 6 }
+                ?.let { return it }
+            level = level.filterIsInstance<ViewGroup>().filter { it.visibility == VISIBLE }.flatMap { g -> (0 until g.childCount).map(g::getChildAt) }
+            if (level.isEmpty()) return null
+        }
+        return null
+    }
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
@@ -223,6 +290,20 @@ class KiteWidgetHostView(context: Context) : AppWidgetHostView(context) {
             }
         }
     }
+}
+
+/**
+ * The corner radius (px) widgets are clipped to: the system's widget radius on Android 12+ (kept between 16 and
+ * 28 dp, since some skins report 0 or very large values), 20 dp before that. Without it, widgets whose apps draw a
+ * plain square background showed hard square corners, alone and inside stacks.
+ */
+fun widgetCornerRadius(context: Context): Float {
+    val density = context.resources.displayMetrics.density
+    val fallback = 20f * density
+    val system = if (Build.VERSION.SDK_INT >= 31) {
+        runCatching { context.resources.getDimension(android.R.dimen.system_app_widget_background_radius) }.getOrDefault(fallback)
+    } else fallback
+    return system.coerceIn(16f * density, 28f * density)
 }
 
 class KiteWidgetHost(context: Context, hostId: Int) : AppWidgetHost(context, hostId) {

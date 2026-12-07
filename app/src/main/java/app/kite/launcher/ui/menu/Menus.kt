@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.windowInsetsBottomHeight
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -503,18 +504,36 @@ private fun LiquidHomeMenu(origin: androidx.compose.ui.geometry.Offset, items: L
         val menuW = with(density) { 248.dp.toPx() }
         val menuH = rowH * items.size + with(density) { 16.dp.toPx() }
         val margin = with(density) { 16.dp.toPx() }
-        val left = (origin.x - menuW / 2).coerceIn(margin, screenW - menuW - margin)
-        val top = (if (origin.y + menuH + margin < screenH) origin.y + with(density) { 20.dp.toPx() } else origin.y - menuH - with(density) { 20.dp.toPx() })
-            .coerceIn(margin * 3, screenH - menuH - margin)
+        val gap = with(density) { 20.dp.toPx() }
+        // Keep clear of the status and navigation bars: measured against the bare screen height, the last row
+        // ("Home settings") ended up under the navigation bar after a long-press low on the screen.
+        val bars = WindowInsets.systemBars
+        val safeTop = bars.getTop(density) + margin
+        val safeBottom = screenH - bars.getBottom(density) - margin
+        val left = (origin.x - menuW / 2).coerceIn(margin, (screenW - menuW - margin).coerceAtLeast(margin))
+        val top = (if (origin.y + gap + menuH <= safeBottom) origin.y + gap else origin.y - gap - menuH)
+            .coerceIn(safeTop, (safeBottom - menuH).coerceAtLeast(safeTop))
         Box(
             Modifier
                 .fillMaxSize()
-                .graphicsLayer { alpha = progress.value.coerceIn(0f, 1f) }
+                .graphicsLayer {
+                    alpha = progress.value.coerceIn(0f, 1f)
+                    compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha // no full-screen offscreen buffer
+                }
                 .background(androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.25f))
                 .clickable(remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, null) { close() },
         )
         val blur = with(density) { 14.dp.toPx() }
-        androidx.compose.foundation.Canvas(Modifier.fillMaxSize().graphicsLayer { renderEffect = app.kite.launcher.ui.fluid.gooEffect(blur) }) {
+        // Only where the blob travels (press point → menu, plus the spring's overshoot and the blur's spread).
+        val reach = blur * 2f + with(density) { 28.dp.toPx() }
+        val over = 1.2f // the open spring overshoots a little past the menu's size
+        val oL = origin.x + (left - origin.x) * over
+        val oT = origin.y + (top - origin.y) * over
+        val gooArea = androidx.compose.ui.geometry.Rect(
+            minOf(origin.x, left, oL) - reach, minOf(origin.y, top, oT) - reach,
+            maxOf(origin.x, left + menuW, oL + menuW * over) + reach, maxOf(origin.y, top + menuH, oT + menuH * over) + reach,
+        )
+        app.kite.launcher.ui.fluid.BoundedCanvas(gooArea, { renderEffect = app.kite.launcher.ui.fluid.gooEffect(blur) }) {
             val p = progress.value
             val pc = p.coerceIn(0f, 1f)
             val r = with(density) { 26.dp.toPx() }
@@ -532,7 +551,10 @@ private fun LiquidHomeMenu(origin: androidx.compose.ui.geometry.Offset, items: L
                 .padding(vertical = 8.dp),
         ) {
             items.forEachIndexed { i, (icon, title, action) ->
-                val local = ((progress.value - 0.45f - i * 0.06f) / 0.35f).coerceIn(0f, 1f)
+                // Rows fade in one after another, all done by the end of the open (a fixed 0.06 step left the 6th
+                // row, "Home settings", stuck at 70 % and looking disabled).
+                val step = minOf(0.06f, 0.2f / (items.size - 1).coerceAtLeast(1))
+                val local = ((progress.value - 0.45f - i * step) / 0.35f).coerceIn(0f, 1f)
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier

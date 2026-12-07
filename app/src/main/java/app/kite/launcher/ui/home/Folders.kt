@@ -364,7 +364,10 @@ fun FolderPopup(
         Box(
             Modifier
                 .fillMaxSize()
-                .graphicsLayer { alpha = progress.value.coerceIn(0f, 1f) }
+                .graphicsLayer {
+                    alpha = progress.value.coerceIn(0f, 1f)
+                    compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha // no full-screen offscreen buffer
+                }
                 .background(Color.Black.copy(alpha = 0.38f))
                 .clickable(noRipple, null, enabled = !draggingOut) { close() },
         )

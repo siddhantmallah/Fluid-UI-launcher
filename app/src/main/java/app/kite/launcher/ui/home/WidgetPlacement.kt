@@ -135,10 +135,17 @@ fun WidgetPlacement(
     // The pet is called Buddy now (older callers may still pass its old name).
     val label = if (request.builtin == ItemType.Pet) builtinLabel(ItemType.Pet) else request.label
 
-    // Widgets the same size on this page: it can join one of them as a stack instead of taking new room.
-    val stackable = remember(items, page, w, h) { items.filter { it.page == page && it.type.isWidgetLike && it.w == w && it.h == h } }
-    // Held right on top of one, the frame offers to stack there.
-    val stackHere = if (fits) null else stackable.firstOrNull { it.x == cell.first && it.y == cell.second }
+    // Widgets on this page it could join as a stack instead of taking new room (same size first: those are the ones
+    // the suggestion names). Joining a stack of another size shows the widget at the stack's size.
+    val stackable = remember(items, page, w, h) {
+        items.filter { it.page == page && it.type.isWidgetLike }.sortedBy { if (it.w == w && it.h == h) 0 else 1 }
+    }
+    // Held with its middle over one (and not fitting there on its own), the frame offers to stack there.
+    val stackHere = if (fits) null else {
+        val cx = cell.first + w / 2f
+        val cy = cell.second + h / 2f
+        stackable.firstOrNull { cx > it.x && cx < it.x + it.w && cy > it.y && cy < it.y + it.h }
+    }
     var hintDismissed by remember(request) { mutableStateOf(false) }
     fun stackWith(target: HomeItem) {
         val kite = context.kite
@@ -242,15 +249,16 @@ fun WidgetPlacement(
         }
 
         // A soft ring around the widgets it could stack with, while that suggestion is up.
-        val showHint = stackable.isNotEmpty() && !hintDismissed
+        val sameSize = stackable.filter { it.w == w && it.h == h }
+        val showHint = sameSize.isNotEmpty() && !hintDismissed
         val ring by animateFloatAsState(if (showHint || stackHere != null) 1f else 0f, label = "stackRing")
         if (ring > 0.01f && cw > 0f && ch > 0f) {
-            stackable.forEach { t ->
+            stackable.filter { it == stackHere || (showHint && it in sameSize) }.forEach { t ->
                 val strong = t == stackHere
                 Box(
                     Modifier
                         .offset { IntOffset((pl + cw * t.x).roundToInt(), (ws.top + ch * t.y).roundToInt()) }
-                        .size(frameW, frameH)
+                        .size(with(density) { (cw * t.w).toDp() }, with(density) { (ch * t.h).toDp() })
                         .graphicsLayer { alpha = ring * if (strong || stackHere == null) 1f else 0.4f }
                         .padding(4.dp)
                         .border(if (strong) 2.5.dp else 1.5.dp, Color.White.copy(alpha = if (strong) 0.95f else 0.6f), RoundedCornerShape(22.dp)),
@@ -272,7 +280,7 @@ fun WidgetPlacement(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier.padding(bottom = 10.dp),
                 ) {
-                    stackable.take(2).forEach { t ->
+                    sameSize.take(2).forEach { t ->
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier

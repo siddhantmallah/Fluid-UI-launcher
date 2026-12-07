@@ -129,6 +129,7 @@ import androidx.compose.ui.unit.dp
 import androidx.datastore.preferences.core.Preferences
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.compose.runtime.LaunchedEffect
+import kotlinx.coroutines.flow.first
 import androidx.compose.runtime.collectAsState
 import app.kite.launcher.ai.KiteAI
 import app.kite.launcher.data.WallpaperStore
@@ -264,6 +265,7 @@ fun SettingsScreen(settings: Settings, onBack: () -> Unit) {
     var showBarStyle by remember { mutableStateOf(false) }
     var showHidden by remember { mutableStateOf(false) }
     var showLocked by remember { mutableStateOf(false) }
+    var showMindful by remember { mutableStateOf(false) }
     var showA11y by remember { mutableStateOf(false) }
     var showAiReport by remember { mutableStateOf(false) }
     var showReset by remember { mutableStateOf(false) }
@@ -697,6 +699,21 @@ fun SettingsScreen(settings: Settings, onBack: () -> Unit) {
                     put(Keys.quietMode, it)
                 }
             }
+            item {
+                val userData by prefs.userData.collectAsStateWithLifecycle(UserData())
+                val installed by context.kite.apps.apps.collectAsStateWithLifecycle()
+                // Only apps still on the phone: an uninstalled app keeps its mark but there's nothing to pause.
+                val count = remember(userData.mindful, installed) { installed.map { it.key }.toSet().count { it in userData.mindful } }
+                ClickRow(
+                    "Pause before opening",
+                    when (count) {
+                        0 -> "Take one slow breath before an app opens. Choose the apps"
+                        1 -> "One breath first · 1 app"
+                        else -> "One breath first · $count apps"
+                    },
+                    Icons.Outlined.SelfImprovement,
+                ) { showMindful = true }
+            }
             item { WorkHoursSection(settings) }
             item {
                 SwitchRow(
@@ -986,6 +1003,7 @@ fun SettingsScreen(settings: Settings, onBack: () -> Unit) {
 
     if (showHidden) HiddenAppsDialog(onDismiss = { showHidden = false })
     if (showLocked) LockedAppsDialog(onDismiss = { showLocked = false })
+    if (showMindful) MindfulAppsDialog(onDismiss = { showMindful = false })
 
     editing?.let { (title, initial, key) ->
         TextSettingDialog(
@@ -1163,6 +1181,82 @@ private fun LockedAppsDialog(onDismiss: () -> Unit) {
                                     }
                                 })
                             }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Done") } },
+    )
+}
+
+/** Pause before opening: every app with a switch, paused ones first, with a filter to find one quickly. */
+@Composable
+private fun MindfulAppsDialog(onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    val kite = context.kite
+    val scope = rememberCoroutineScope()
+    val apps by kite.apps.apps.collectAsStateWithLifecycle()
+    val userData by kite.prefs.userData.collectAsStateWithLifecycle(UserData())
+    var filter by remember { mutableStateOf("") }
+    // The apps paused when the list opened go first. Read once, so a row doesn't jump away as you switch it.
+    // No rows until then: a list that re-sorts after it's shown keeps its scroll on the old first row, which
+    // left the paused apps just above the top, out of sight.
+    var pausedAtOpen by remember { mutableStateOf<Set<String>?>(null) }
+    LaunchedEffect(Unit) { pausedAtOpen = kite.prefs.userData.first().mindful }
+    val order = remember(apps, pausedAtOpen) {
+        val paused = pausedAtOpen ?: return@remember emptyList()
+        apps.filter { it.packageName != context.packageName }
+            .distinctBy { it.key }
+            .sortedWith(compareBy({ it.key !in paused }, { (userData.renamed[it.key] ?: it.label).lowercase() }))
+    }
+    val rows = remember(order, filter) {
+        val q = filter.trim()
+        if (q.isEmpty()) order else order.filter { (userData.renamed[it.key] ?: it.label).contains(q, ignoreCase = true) }
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Pause before opening") },
+        text = {
+            Column {
+                Text(
+                    "These apps open after one slow breath, with how many times you've opened them today. You can still open them, just not on autopilot. Long-press any app and choose Pause first or No pause to change it there too.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = filter,
+                    onValueChange = { filter = it },
+                    singleLine = true,
+                    placeholder = { Text("Find an app") },
+                    leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(4.dp))
+                LazyColumn(Modifier.heightIn(max = 400.dp)) {
+                    items(rows, key = { it.key }) { app ->
+                        val on = app.key in userData.mindful
+                        val name = userData.renamed[app.key] ?: app.label
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { scope.launch { kite.prefs.setMindful(app.key, !on) } }
+                                .padding(vertical = 4.dp),
+                        ) {
+                            AppIcon(app, 36.dp, themed = false)
+                            Text(
+                                if (app.profile == ProfileKind.Personal) name else "$name (${app.profile.title})",
+                                style = MaterialTheme.typography.bodyLarge,
+                                maxLines = 1,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(horizontal = 12.dp),
+                            )
+                            LiquidSwitch(on, onCheckedChange = { scope.launch { kite.prefs.setMindful(app.key, it) } })
                         }
                     }
                 }

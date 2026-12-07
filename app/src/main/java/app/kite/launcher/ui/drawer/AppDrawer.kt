@@ -152,6 +152,14 @@ fun AppDrawer(
         androidx.compose.animation.core.spring(dampingRatio = 0.72f, stiffness = 380f),
         label = "searchPill",
     )
+    // The fade under the pill needs the grid drawn into its own full-screen buffer. Only pay for that once the
+    // drawer has landed and the pill is up: while the drawer slides or the grid scrolls, it is skipped.
+    val landed by remember { derivedStateOf { controller.progress >= 0.999f } }
+    val edgeFade by androidx.compose.animation.core.animateFloatAsState(
+        if (landed) 1f else 0f,
+        androidx.compose.animation.core.tween(200),
+        label = "edgeFade",
+    )
     val scope = rememberCoroutineScope()
 
     // Start fresh every time the drawer closes (but not while an app is being dragged out of it).
@@ -246,7 +254,10 @@ fun AppDrawer(
         // it only comes in as the liquid edge settles flat; mid-swipe it showed as a hard-edged box beside the edge.
         if (fluid && visible) {
             AuroraBackdrop(
-                Modifier.graphicsLayer { alpha = ((controller.progress - 0.85f) / 0.15f).coerceIn(0f, 1f) },
+                Modifier.graphicsLayer {
+                    alpha = ((controller.progress - 0.85f) / 0.15f).coerceIn(0f, 1f)
+                    compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
+                },
                 strength = 0.22f,
             )
         }
@@ -317,10 +328,17 @@ fun AppDrawer(
                         .onPlaced { gridSpot.coords = it }
                         // Icons melt away at the bottom edge so the clear glass pill sits on a calm backdrop
                         // (like the home bar on the wallpaper); the fade leaves with the pill while scrolling.
-                        .graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }
+                        .graphicsLayer {
+                            compositingStrategy = if (pillProgress * edgeFade > 0.01f) {
+                                androidx.compose.ui.graphics.CompositingStrategy.Offscreen
+                            } else {
+                                androidx.compose.ui.graphics.CompositingStrategy.Auto
+                            }
+                        }
                         .drawWithContent {
                             drawContent()
-                            val strength = pillProgress.coerceIn(0f, 1f)
+                            // Same test as the layer above: without the offscreen buffer, DstIn would cut through the panel.
+                            val strength = (pillProgress * edgeFade).coerceIn(0f, 1f).takeIf { it > 0.01f } ?: 0f
                             if (strength > 0f) {
                                 val fadeTop = size.height - (navBottom + 140.dp).toPx()
                                 val fadeEnd = size.height - (navBottom + 62.dp).toPx()
@@ -762,6 +780,8 @@ private fun Modifier.liquidRow(controller: DrawerController, grid: GridSpot, flu
             val eased = 1f - (1f - local) * (1f - local)
             translationY = (1f - eased) * 110.dp.toPx() * (1.2f - spot[0])
             alpha = (0.25f + 0.75f * eased)
+            // Icon and label don't overlap, so fading each draw call matches fading the row, without a buffer per row.
+            compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
             val sc = 0.9f + 0.1f * eased
             scaleX = sc
             scaleY = sc

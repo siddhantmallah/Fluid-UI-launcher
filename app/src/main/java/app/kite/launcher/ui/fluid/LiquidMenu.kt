@@ -176,18 +176,25 @@ fun LiquidAppMenu(
         Box(
             Modifier
                 .fillMaxSize()
-                .graphicsLayer { alpha = progress.value.coerceIn(0f, 1f) }
+                .graphicsLayer {
+                    alpha = progress.value.coerceIn(0f, 1f)
+                    compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha // no full-screen offscreen buffer
+                }
                 .background(Color.Black.copy(alpha = 0.18f))
                 .clickable(noRipple, null) { close() },
         )
 
         // 1. The liquid: a bubble around the icon + the menu body, melted together by the goo effect.
         val gooBlur = with(density) { 14.dp.toPx() }
-        Canvas(
-            Modifier
-                .fillMaxSize()
-                .graphicsLayer { renderEffect = gooEffect(gooBlur, if (darkGlass) 0.94f else 0.96f) },
-        ) {
+        // Only where the liquid travels: the icon's bubble → the menu (p up to 1.15), plus the blur's spread.
+        val reach = gooBlur * 2f + with(density) { 12.dp.toPx() }
+        val gooArea = Rect(
+            minOf(anchor.center.x - iconRadius * 1.1f, lerp(anchor.center.x - iconRadius, final.left, 1.15f), final.left) - reach,
+            minOf(anchor.center.y - iconRadius * 1.1f, lerp(anchor.center.y - iconRadius, final.top, 1.15f), final.top) - reach,
+            maxOf(anchor.center.x + iconRadius * 1.1f, lerp(anchor.center.x + iconRadius, final.right, 1.15f), final.right) + reach,
+            maxOf(anchor.center.y + iconRadius * 1.1f, lerp(anchor.center.y + iconRadius, final.bottom, 1.15f), final.bottom) + reach,
+        )
+        BoundedCanvas(gooArea, { renderEffect = gooEffect(gooBlur, if (darkGlass) 0.94f else 0.96f) }) {
             val p = progress.value
             val e = p.coerceIn(0f, 1.15f)
             val rect = Rect(

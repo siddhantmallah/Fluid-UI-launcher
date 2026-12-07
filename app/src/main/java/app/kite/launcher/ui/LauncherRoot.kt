@@ -249,7 +249,13 @@ private fun LauncherContent(vm: LauncherViewModel, onAddWidget: (AppWidgetProvid
     var menu by remember { mutableStateOf<MenuTarget?>(null) }
     var homeMenu by remember { mutableStateOf(false) }
     val minute by app.kite.launcher.ui.home.rememberMinuteTicker()
-    val workNow = remember(minute, settings) { app.kite.launcher.system.WorkHours.isNow(settings) }
+    // On your home Wi-Fi you're not at work, whatever the clock says (the same rule context homes use).
+    val atHome by androidx.compose.runtime.produceState<Boolean?>(null, minute, settings.homeNetwork) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            app.kite.launcher.system.ContextHomes.isAtHome(context, settings)
+        }
+    }
+    val workNow = remember(minute, settings, atHome) { app.kite.launcher.system.WorkHours.isNow(settings) && atHome != true }
     val focusAtWork = workNow && settings.workFocus
     var widgetPicker by remember { mutableStateOf(false) }
     /** Package whose widgets the picker is showing (from the app's long-press menu), or null for all. */
@@ -338,9 +344,13 @@ private fun LauncherContent(vm: LauncherViewModel, onAddWidget: (AppWidgetProvid
             pager.isScrollInProgress
             drag.readHover(geometry, workspace.map { it.item }, iconLift)
         }
-            .distinctUntilChanged { a, b -> a?.cell == b?.cell && a?.mergeWith?.id == b?.mergeWith?.id && a?.displaced == b?.displaced }
+            .distinctUntilChanged { a, b ->
+                a?.cell == b?.cell && a?.mergeWith?.id == b?.mergeWith?.id && a?.stackWith?.id == b?.stackWith?.id && a?.displaced == b?.displaced
+            }
             .collectLatest { h ->
                 if (h != null && h.displaced.isNotEmpty()) kotlinx.coroutines.delay(170)
+                // Stacking too, so a widget carried across others doesn't flash "Stack" on each one.
+                if (h?.stackWith != null) kotlinx.coroutines.delay(150)
                 // Merging needs a brief hover too, so sweeping across icons doesn't flash folder previews.
                 if (h?.mergeWith != null) kotlinx.coroutines.delay(130)
                 if (h != null && (drag.hover?.displaced != h.displaced || drag.hover?.mergeWith != h.mergeWith)) {
@@ -582,7 +592,12 @@ private fun LauncherContent(vm: LauncherViewModel, onAddWidget: (AppWidgetProvid
             is DropTarget.Cell -> {
                 val w = payload.spanW.coerceIn(1, geometry.cols)
                 val h = payload.spanH.coerceIn(1, geometry.rows)
-                if (hover?.mergeWith != null) {
+                val stackOn = hover?.stackWith
+                if (stackOn != null) {
+                    // Slides into the stack underneath (which keeps its own size and place).
+                    val c = Offset(geometry.pageLeft(target.page) + geometry.cellWidth * (stackOn.x + stackOn.w / 2f), ws.top + geometry.cellHeight * (stackOn.y + stackOn.h / 2f))
+                    Settle(payload, from, c, start, 0.85f, null, target.page)
+                } else if (hover?.mergeWith != null) {
                     // Swallowed by the folder.
                     val c = Offset(geometry.pageLeft(target.page) + geometry.cellWidth * (target.x + 0.5f), ws.top + geometry.cellHeight * (target.y + 0.5f) - iconLift)
                     Settle(payload, from, c, start, 0.3f, null, target.page)
@@ -813,7 +828,10 @@ private fun LauncherContent(vm: LauncherViewModel, onAddWidget: (AppWidgetProvid
         }
         if (settings.chargingGlow) {
             app.kite.launcher.ui.home.ChargingGlow(
-                Modifier.graphicsLayer { alpha = (1f - drawer.progress) * (1f - searchReveal.value.coerceIn(0f, 1f)) },
+                Modifier.graphicsLayer {
+                    alpha = (1f - drawer.progress) * (1f - searchReveal.value.coerceIn(0f, 1f))
+                    compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
+                },
             )
         }
 
@@ -872,7 +890,7 @@ private fun LauncherContent(vm: LauncherViewModel, onAddWidget: (AppWidgetProvid
                 if (!full) {
                     LiquidDrop(progress = { searchReveal.value }, color = panelColor, drop = drop)
                 } else {
-                    Box(Modifier.fillMaxSize().background(panelColor)) { AuroraBackdrop(Modifier.graphicsLayer { alpha = wash }, strength = 0.2f) }
+                    Box(Modifier.fillMaxSize().background(panelColor)) { AuroraBackdrop(Modifier.graphicsLayer { alpha = wash; compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha }, strength = 0.2f) }
                 }
                 Box(
                     Modifier.graphicsLayer {
@@ -880,6 +898,8 @@ private fun LauncherContent(vm: LauncherViewModel, onAddWidget: (AppWidgetProvid
                         // the drop as a hard-edged block.
                         val p = ((searchReveal.value - 0.7f) / 0.27f).coerceIn(0f, 1f)
                         alpha = p
+                        // A full-screen fade through an offscreen buffer cost a frame or two as search opened.
+                        compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
                         translationY = (1f - p) * -24.dp.toPx()
                     },
                 ) {

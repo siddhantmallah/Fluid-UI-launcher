@@ -13,6 +13,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -32,6 +34,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RenderEffect
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asComposeRenderEffect
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
 import kotlin.math.cos
@@ -168,6 +171,30 @@ fun gooEffect(blurPx: Float, alpha: Float = 1f): RenderEffect {
     if (alpha >= 1f) return sharp.asComposeRenderEffect()
     val fade = ColorMatrix().apply { setScale(1f, 1f, 1f, alpha) }
     return android.graphics.RenderEffect.createColorFilterEffect(ColorMatrixColorFilter(fade), sharp).asComposeRenderEffect()
+}
+
+/**
+ * A canvas that covers only [bounds] (px, in its parent's coordinates) but is drawn in the parent's coordinates,
+ * for goo layers: their blur runs over every pixel of the layer, so a full-screen goo canvas paid for a full-screen
+ * blur on each frame of a menu opening (on a 1440 × 3120 phone, that's what kept the GPU past its frame budget).
+ * Keep [bounds] fixed for the whole animation (start ∪ end, plus room for the blur), so the layer isn't
+ * reallocated each frame.
+ */
+@Composable
+fun BoundedCanvas(bounds: Rect, layer: androidx.compose.ui.graphics.GraphicsLayerScope.() -> Unit, draw: androidx.compose.ui.graphics.drawscope.DrawScope.() -> Unit) {
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val l = kotlin.math.floor(bounds.left)
+    val t = kotlin.math.floor(bounds.top)
+    val w = with(density) { (kotlin.math.ceil(bounds.right) - l).coerceAtLeast(1f).toDp() }
+    val h = with(density) { (kotlin.math.ceil(bounds.bottom) - t).coerceAtLeast(1f).toDp() }
+    Canvas(
+        Modifier
+            .offset { androidx.compose.ui.unit.IntOffset(l.toInt(), t.toInt()) }
+            .size(w, h)
+            .graphicsLayer(layer),
+    ) {
+        translate(-l, -t) { draw() }
+    }
 }
 
 /** Slowly drifting colour wash from the Material You palette — the warm blurred gradients in the reference. */

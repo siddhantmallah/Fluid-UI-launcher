@@ -95,6 +95,9 @@ fun KiteWallpaper(image: app.kite.launcher.data.WallpaperStore.Image, pan: () ->
                 .graphicsLayer {
                     transform()
                     alpha = blur().coerceIn(0f, 1f)
+                    // One bitmap: fade each draw, instead of painting a 1.3-screen-wide offscreen buffer every
+                    // frame of every drawer, search, folder and menu animation (the GPU was the bottleneck).
+                    compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
                 },
         ) {
             Canvas(Modifier.fillMaxSize()) {

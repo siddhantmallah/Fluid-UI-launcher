@@ -199,7 +199,7 @@ data class Hover(
     val cell: DropTarget.Cell,
     val mergeWith: HomeItem? = null,
     val displaced: Map<Long, Pair<Int, Int>> = emptyMap(),
-    /** A widget held exactly over another of the same size: dropping stacks them. */
+    /** A widget held over the middle of another widget: dropping stacks them (in the one underneath). */
     val stackWith: HomeItem? = null,
 )
 
@@ -239,14 +239,27 @@ fun DragState.readHover(g: HomeGeometry, items: List<HomeItem>, iconCenterLift: 
             if ((position - center).getDistance() < radius) return Hover(cell, mergeWith = occupant)
         }
     }
+    // A widget held over the middle of another widget (any size): let go to stack them, like iOS. The stack keeps the
+    // size and place of the widget underneath. (This used to need the exact same size and cell, which was nearly
+    // impossible to hit, so stacking by dragging seemed not to work at all.)
+    val dragged = (p as? DragPayload.FromWorkspace)?.item
+    if (dragged != null && dragged.type.isWidgetLike && g.cellWidth > 0f && g.cellHeight > 0f) {
+        val centre = position - grab + Offset(ghostSize.width / 2f, ghostSize.height / 2f)
+        val left = g.pageLeft(cell.page)
+        val top = g.workspace.top
+        val under = pageItems.firstOrNull { b ->
+            if (!b.type.isWidgetLike) return@firstOrNull false
+            // The middle of the widget underneath: its centre, ±30 % of its size (at least half a cell each way).
+            val cx = left + g.cellWidth * (b.x + b.w / 2f)
+            val cy = top + g.cellHeight * (b.y + b.h / 2f)
+            val rx = maxOf(g.cellWidth * b.w * 0.3f, g.cellWidth * 0.5f)
+            val ry = maxOf(g.cellHeight * b.h * 0.3f, g.cellHeight * 0.5f)
+            kotlin.math.abs(centre.x - cx) <= rx && kotlin.math.abs(centre.y - cy) <= ry
+        }
+        if (under != null) return Hover(cell, stackWith = under)
+    }
     val blockers = pageItems.filter { it.overlaps(cell.x, cell.y, w, h) }
     if (blockers.isEmpty()) return Hover(cell)
-    // A widget lined up exactly on another widget of the same size: offer to stack them (like iOS).
-    val dragged = (p as? DragPayload.FromWorkspace)?.item
-    if (dragged != null && dragged.type.isWidgetLike && blockers.size == 1) {
-        val b = blockers[0]
-        if (b.type.isWidgetLike && b.x == cell.x && b.y == cell.y && b.w == w && b.h == h) return Hover(cell, stackWith = b)
-    }
     // Reserve the landing area, then nudge each blocker to the closest free spot (often the dragged item's old cell).
     var layout = HomeLayout(pageItems).add(ItemType.App, "\u0000hole", cell.x, cell.y, w, h, cell.page)
     val moved = LinkedHashMap<Long, Pair<Int, Int>>()

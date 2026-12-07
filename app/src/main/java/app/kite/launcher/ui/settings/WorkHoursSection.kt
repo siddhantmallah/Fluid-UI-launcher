@@ -13,6 +13,7 @@ import androidx.compose.material.icons.outlined.CenterFocusStrong
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.WorkHistory
 import androidx.compose.material.icons.outlined.WorkOff
+import androidx.compose.material.icons.outlined.Wifi
 import app.kite.launcher.ui.fluid.FluidAlertDialog as AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -62,8 +63,9 @@ fun WorkHoursSection(settings: Settings) {
     val hasWork = profiles.any { it.kind == ProfileKind.Work }
     val is24 = DateFormat.is24HourFormat(context)
     val now = WorkHours.isNow(settings)
+    val atHome = remember(settings.homeNetwork) { app.kite.launcher.system.ContextHomes.isAtHome(context, settings) == true }
 
-    if (!settingsMatch("Work hours", "work profile focus pause schedule")) return
+    if (!settingsMatch("Work hours", "work profile focus pause schedule home wifi")) return
     Column(Modifier.settingsTile()) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -80,7 +82,11 @@ fun WorkHoursSection(settings: Settings) {
                             if (hasWork) "Open on your Work apps during work, pause them after" else "Open on work apps and keep distractions away during work"
                         } else {
                             "${WorkHours.format(settings.workStart, is24)} – ${WorkHours.format(settings.workEnd, is24)}" +
-                                if (now) " · on now" else ""
+                                when {
+                                    now && atHome -> " · off at home"
+                                    now -> " · on now"
+                                    else -> ""
+                                }
                         },
                     )
                 },
@@ -132,6 +138,32 @@ fun WorkHoursSection(settings: Settings) {
         }
         SmallSwitch("Focus at work", "Hide games, video, shopping and social feeds from the drawer during work", Icons.Outlined.CenterFocusStrong, settings.workFocus) {
             put(Keys.workFocus, it)
+        }
+        if (settings.workFocus || settings.contextHomes) {
+            // Working hours at home aren't work: on this Wi-Fi, focus stays off and the Work home doesn't show.
+            val wifiSet = settings.homeNetwork.isNotBlank()
+            ListItem(
+                headlineContent = { Text(if (wifiSet) "Home Wi-Fi is set" else "Use this Wi-Fi as home") },
+                supportingContent = {
+                    Text(
+                        if (wifiSet) "On it, work hours don't apply. Tap to replace it with the Wi-Fi you're on"
+                        else "On your home Wi-Fi, work hours don't apply: nothing is hidden and home stays as it is",
+                    )
+                },
+                leadingContent = { Icon(Icons.Outlined.Wifi, contentDescription = null) },
+                colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                modifier = Modifier
+                    .padding(start = 40.dp)
+                    .clickable {
+                        val print = app.kite.launcher.system.ContextHomes.wifiFingerprint(context)
+                        if (print == null) {
+                            app.kite.launcher.system.SystemActions.toast(context, "Connect to your home Wi-Fi first")
+                        } else {
+                            put(Keys.homeNetwork, print)
+                            app.kite.launcher.system.SystemActions.toast(context, "This Wi-Fi is now home")
+                        }
+                    },
+            )
         }
     }
 }

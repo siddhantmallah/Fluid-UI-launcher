@@ -77,6 +77,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
@@ -412,6 +413,7 @@ fun Workspace(
                     },
                     stack = if (item.type.isWidgetLike) StackMenu(
                         isStack = item.type == ItemType.Stack,
+                        shownLabel = remember(item.ref) { item.stackChildren.getOrNull(item.stackIndex)?.let { stackChildLabel(context, it) } ?: "widget" },
                         onAdd = { stackSheet = StackSheetRequest(item.id, edit = false) },
                         onEdit = { stackSheet = StackSheetRequest(item.id, edit = true) },
                         onRemoveShown = { HomeEditor.scope.launch { HomeEditor.removeFromStack(context.kite, item.id, item.stackIndex) } },
@@ -462,14 +464,15 @@ private fun DropPreview(drag: DragState, geometry: HomeGeometry, page: Int, cell
     val h = payload.spanH.coerceIn(1, geometry.rows)
     val hover = drag.hover?.takeIf { it.cell == target }
     if (hover?.stackWith != null) {
-        // Right on top of a widget the same size: let go to stack them.
+        // Over the middle of another widget: let go to stack them (outlined where the stack will be).
         val haptics = LocalHapticFeedback.current
         LaunchedEffect(hover.stackWith.id) { haptics.performHapticFeedback(HapticFeedbackType.SegmentTick) }
+        val under = hover.stackWith
         val shape = RoundedCornerShape(22.dp)
         Box(
             Modifier
-                .offset(cellW * target.x, cellH * target.y)
-                .size(cellW * w, cellH * h)
+                .offset(cellW * under.x, cellH * under.y)
+                .size(cellW * under.w, cellH * under.h)
                 .padding(2.dp)
                 .background(color.copy(alpha = 0.14f), shape)
                 .border(2.5.dp, color.copy(alpha = 0.9f), shape),
@@ -692,6 +695,8 @@ private fun resizeSpecFor(item: HomeItem, widgets: Widgets, cellWpx: Float, cell
 /** Stack actions in the long-press toolbar. */
 private class StackMenu(
     val isStack: Boolean,
+    /** What the stack shows now ("Calendar"), for "Remove Calendar". */
+    val shownLabel: String,
     val onAdd: () -> Unit,
     val onEdit: () -> Unit,
     val onRemoveShown: () -> Unit,
@@ -881,9 +886,39 @@ private fun ResizeFrame(
             .onSizeChanged { bar = it },
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = onRemove) {
-                Icon(Icons.Outlined.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
-                Text("Remove", modifier = Modifier.padding(start = 6.dp))
+            if (stack?.isStack == true) {
+                // On a stack, "Remove" asks which: the widget showing now, or the whole stack. (It used to remove
+                // the whole stack at once, and taking out one widget was hidden two taps deep under "Stack".)
+                var ask by remember { mutableStateOf(false) }
+                Box {
+                    TextButton(onClick = { ask = true }) {
+                        Icon(Icons.Outlined.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Text("Remove", modifier = Modifier.padding(start = 6.dp))
+                    }
+                    DropdownMenu(expanded = ask, onDismissRequest = { ask = false }) {
+                        DropdownMenuItem(
+                            text = { Text("Remove ${stack.shownLabel}", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            leadingIcon = { Icon(Icons.Outlined.RemoveCircleOutline, contentDescription = null) },
+                            onClick = {
+                                ask = false
+                                stack.onRemoveShown()
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Remove whole stack", color = cs.error) },
+                            leadingIcon = { Icon(Icons.Outlined.Delete, contentDescription = null, tint = cs.error) },
+                            onClick = {
+                                ask = false
+                                onRemove()
+                            },
+                        )
+                    }
+                }
+            } else {
+                TextButton(onClick = onRemove) {
+                    Icon(Icons.Outlined.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Text("Remove", modifier = Modifier.padding(start = 6.dp))
+                }
             }
             if (stack != null) StackButton(stack)
             TextButton(onClick = onDone) {
@@ -917,14 +952,6 @@ private fun StackButton(menu: StackMenu) {
                 onClick = {
                     open = false
                     menu.onEdit()
-                },
-            )
-            DropdownMenuItem(
-                text = { Text("Remove from stack") },
-                leadingIcon = { Icon(Icons.Outlined.RemoveCircleOutline, contentDescription = null) },
-                onClick = {
-                    open = false
-                    menu.onRemoveShown()
                 },
             )
             DropdownMenuItem(

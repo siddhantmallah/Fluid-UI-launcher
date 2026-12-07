@@ -64,6 +64,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -347,8 +348,13 @@ private fun PlatterDock(
     outer: Modifier,
 ) {
     val count = slots.size.coerceAtLeast(1)
+    val screenW = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp
     androidx.compose.foundation.layout.BoxWithConstraints(outer.padding(horizontal = 10.dp)) {
-        val inner = 10.dp // platter edge to the first and last icon's cell
+        // As many slots as the grid has columns, on a dock that spans the screen: the icons sit exactly under the
+        // grid's columns (the grid is inset 8 dp from the screen, the platter 10 dp). Spaced inside the platter
+        // instead, they were ~9 dp off the icons above them.
+        val alignToGrid = count == settings.homeColumns && maxWidth + 20.dp >= screenW - 1.dp
+        val inner = if (alignToGrid) (-2).dp else 10.dp // platter edge to the first and last icon's cell
         val gap = 6.dp // least room between two icons
         val fit = (maxWidth - inner * 2) / count - gap
         val icon = minOf(settings.iconSize.dp.dp, fit).coerceAtLeast(36.dp)
@@ -367,7 +373,17 @@ private fun PlatterDock(
                 Modifier
                     .onGloballyPositioned { geometry.dock = it.boundsInRoot() }
                     .fillMaxSize()
-                    .padding(horizontal = inner, vertical = padV),
+                    .then(
+                        if (inner >= 0.dp) Modifier.padding(horizontal = inner)
+                        else Modifier.layout { m, c ->
+                            // Reach a little past the platter's sides (padding can't be negative).
+                            val extra = (-inner).roundToPx()
+                            val w = c.maxWidth + extra * 2
+                            val p = m.measure(c.copy(minWidth = w, maxWidth = w))
+                            layout(c.maxWidth, p.height) { p.place(-extra, 0) }
+                        },
+                    )
+                    .padding(vertical = padV),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 slots.forEachIndexed { i, slot ->

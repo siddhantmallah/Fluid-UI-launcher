@@ -3,6 +3,15 @@
 Newest first. Each "## version — date" section is shown in "What's new" after updating, and
 scripts/release.ps1 prints it as the Play Store release notes (keep it under 500 characters).
 
+## 1.4.4 — 2026-12-07
+- Widget stacks work: drop any widget onto another, or add any widget to a stack.
+- Remove one widget from a stack, or the whole stack.
+- Rounded corners on every widget and stack.
+- Pause before opening: choose the apps in Settings.
+- Focus at work stays off on your home Wi-Fi.
+- Smoother search, drawer, folders and menus.
+- Home menu stays above the nav bar; dock icons line up with the grid.
+
 ## 1.4.3 — 2026-12-04
 - Widgets of locked apps stay hidden until you unlock the app.
 - No more faint lines at the screen edges, or a band at the top when the drawer opens or the phone unlocks.

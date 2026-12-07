@@ -20,13 +20,19 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsBottomHeight
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridItemSpanScope
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
@@ -164,7 +170,7 @@ fun rememberWidgetBinder(): WidgetBinder {
 /** A widget the stack sheet offers: one of Fluid AI's own, or an app's. */
 private sealed interface StackOffer {
     data class Builtin(val widget: BuiltinWidget) : StackOffer
-    data class Provider(val info: AppWidgetProviderInfo, val app: String, val exact: Boolean) : StackOffer
+    data class Provider(val info: AppWidgetProviderInfo, val app: String, val exact: Boolean, val fits: Boolean) : StackOffer
 }
 
 /**
@@ -191,14 +197,19 @@ fun AddToStackSheet(
     val offers by produceState<List<StackOffer>?>(null, w, h) {
         value = withContext(Dispatchers.IO) {
             val labels = kite.apps.apps.value.associate { it.packageName to it.label }
+            // Every widget can go in: one made for another size is shown at the stack's size, the way a stack on
+            // iOS does it (only offering exact fits left most stacks with nothing to add).
             kite.widgets.providers()
-                .filter { kite.widgets.fitsFootprint(it, w, h, cellWidthPx, cellHeightPx, cols, rows) }
                 .map { info ->
                     val pkg = info.provider.packageName
                     val app = labels[pkg] ?: runCatching { pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString() }.getOrDefault(pkg)
-                    StackOffer.Provider(info, app, kite.widgets.span(info, cellWidthPx, cellHeightPx, cols, rows) == (w to h))
+                    StackOffer.Provider(
+                        info, app,
+                        exact = kite.widgets.span(info, cellWidthPx, cellHeightPx, cols, rows) == (w to h),
+                        fits = kite.widgets.fitsFootprint(info, w, h, cellWidthPx, cellHeightPx, cols, rows),
+                    )
                 }
-                .sortedWith(compareBy<StackOffer.Provider>({ !it.exact }, { it.app.lowercase() }, { it.info.loadLabel(pm) }))
+                .sortedWith(compareBy<StackOffer.Provider>({ !it.fits }, { !it.exact }, { it.app.lowercase() }, { it.info.loadLabel(pm) }))
         }
     }
     val builtins = builtinWidgets.filter { b -> have.none { it.type == b.type } }
@@ -207,27 +218,42 @@ fun AddToStackSheet(
         Column(Modifier.fillMaxHeight(0.88f)) {
             Text("Add to stack", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(horizontal = 24.dp))
             Text(
-                "Widgets that fit $w × $h. Swipe up or down on the stack to flip between them.",
+                "Pick any widget: it shows at $w × $h. Swipe up or down on the stack to flip between them.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 4.dp, bottom = 12.dp),
             )
-            LazyColumn(Modifier.weight(1f), contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp)) {
+            // Two columns of compact tiles: with one big card per widget, finding one meant scrolling for ages.
+            val full: (LazyGridItemSpanScope.() -> GridItemSpan) = { GridItemSpan(maxLineSpan) }
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(2),
+                modifier = Modifier.weight(1f),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
                 if (builtins.isNotEmpty()) {
-                    item("kite") {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 8.dp)) {
-                            Text("Fluid AI", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(start = 8.dp, bottom = 4.dp))
-                            builtins.forEach { b -> BuiltinCard(b.icon, b.label, b.description) { onPickBuiltin(b.type) } }
-                        }
-                    }
+                    item("kiteTitle", span = full) { SectionTitle("Fluid AI") }
+                    items(builtins, key = { "kite:${it.type}" }) { b -> BuiltinTile(b.icon, b.label) { onPickBuiltin(b.type) } }
                 }
                 val list = offers
                 if (list == null) {
-                    item("loading") { Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() } }
-                } else if (list.isNotEmpty()) {
-                    item("apps") { Text("From your apps", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(start = 8.dp, top = 8.dp, bottom = 4.dp)) }
-                    items(list.filterIsInstance<StackOffer.Provider>(), key = { "${it.info.provider.flattenToString()}#${it.info.profile.hashCode()}" }) { offer ->
-                        ProviderCard(offer.info, offer.app) { onPick(offer.info) }
+                    item("loading", span = full) { Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() } }
+                } else {
+                    val providers = list.filterIsInstance<StackOffer.Provider>()
+                    val fitting = providers.filter { it.fits }
+                    val others = providers.filterNot { it.fits }
+                    if (fitting.isNotEmpty()) {
+                        item("apps", span = full) { SectionTitle("Made for this size") }
+                        items(fitting, key = { "${it.info.provider.flattenToString()}#${it.info.profile.hashCode()}" }) { offer ->
+                            ProviderCard(offer.info, offer.app) { onPick(offer.info) }
+                        }
+                    }
+                    if (others.isNotEmpty()) {
+                        item("more", span = full) { SectionTitle("More widgets", "Shown at $w × $h. Some may look cramped or roomy at this size.") }
+                        items(others, key = { "${it.info.provider.flattenToString()}#${it.info.profile.hashCode()}" }) { offer ->
+                            ProviderCard(offer.info, offer.app) { onPick(offer.info) }
+                        }
                     }
                 }
             }
@@ -252,14 +278,39 @@ private fun ProviderCard(info: AppWidgetProviderInfo, app: String, onClick: () -
             }.getOrNull()
         }
     }
-    Surface(onClick = onClick, shape = RoundedCornerShape(24.dp), color = cs.surfaceContainerHigh, modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(14.dp)) {
-            Box(Modifier.fillMaxWidth().heightIn(min = 64.dp, max = 140.dp), contentAlignment = Alignment.Center) {
-                preview?.let { Image(it, contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.heightIn(max = 140.dp)) }
+    Surface(onClick = onClick, shape = RoundedCornerShape(20.dp), color = cs.surfaceContainerHigh, modifier = Modifier.fillMaxWidth()) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(12.dp)) {
+            Box(Modifier.fillMaxWidth().height(96.dp), contentAlignment = Alignment.Center) {
+                preview?.let { Image(it, contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize()) }
             }
             Text(info.loadLabel(context.packageManager), style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 8.dp))
             Text(app, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
+    }
+}
+
+/** One of Fluid AI's own widgets, as a tile the same height as an app widget's. */
+@Composable
+private fun BuiltinTile(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    Surface(onClick = onClick, shape = RoundedCornerShape(20.dp), color = cs.surfaceContainerHigh, modifier = Modifier.fillMaxWidth()) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(12.dp)) {
+            Box(Modifier.fillMaxWidth().height(96.dp), contentAlignment = Alignment.Center) {
+                Box(Modifier.size(56.dp).clip(CircleShape).background(cs.primaryContainer), contentAlignment = Alignment.Center) {
+                    Icon(icon, contentDescription = null, tint = cs.onPrimaryContainer, modifier = Modifier.size(28.dp))
+                }
+            }
+            Text(label, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 8.dp))
+            Text("Fluid AI", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, maxLines = 1)
+        }
+    }
+}
+
+@Composable
+private fun SectionTitle(title: String, subtitle: String? = null) {
+    Column(Modifier.padding(start = 8.dp, top = 8.dp, bottom = 2.dp)) {
+        Text(title, style = MaterialTheme.typography.titleMedium)
+        if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
