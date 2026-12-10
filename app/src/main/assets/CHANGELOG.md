@@ -3,6 +3,12 @@
 Newest first. Each "## version — date" section is shown in "What's new" after updating, and
 scripts/release.ps1 prints it as the Play Store release notes (keep it under 500 characters).
 
+## 1.4.5 — 2026-12-10
+- The app drawer's search pill grows smoothly into a search field and back.
+- It rides up with the keyboard; Back puts the keyboard away and keeps your search.
+- Clearing a search takes you back to the top of the list.
+- Opening the app drawer and search is lighter on battery and smoother.
+
 ## 1.4.4 — 2026-12-07
 - Widget stacks work: drop any widget onto another, or add any widget to a stack.
 - Remove one widget from a stack, or the whole stack.

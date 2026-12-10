@@ -204,14 +204,10 @@ fun AuroraBackdrop(modifier: Modifier = Modifier, strength: Float = 0.45f) {
     val colors = remember(cs.primary, cs.tertiary, cs.secondaryContainer) {
         listOf(cs.primary, cs.tertiary, cs.primaryContainer, cs.secondaryContainer)
     }
-    // Drifts for a few seconds after it appears, then holds still. A wash that never stops redraws the whole
-    // full-screen panel every frame (≈50% of a CPU core and a warm phone with the drawer just sitting open).
-    val drift = remember { Animatable(0f) }
-    LaunchedEffect(Unit) {
-        drift.animateTo(0.9f, tween(6_000, easing = androidx.compose.animation.core.FastOutSlowInEasing))
-    }
+    // Holds still where the old 6-second drift used to settle. The drift redrew the whole screen at 120 fps for
+    // six seconds after every drawer or search open, right when the keyboard and the search pill animate.
     Canvas(modifier.fillMaxSize()) {
-        val t = drift.value
+        val t = 0.9f
         val w = size.width
         val h = size.height
         val blobs = listOf(

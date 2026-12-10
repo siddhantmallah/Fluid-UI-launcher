@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -90,6 +91,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.input.pointer.util.VelocityTracker
@@ -171,6 +173,10 @@ fun AppDrawer(
             gridState.scrollToItem(0)
         }
     }
+
+    // New results start from the top: clearing a search used to leave the full list scrolled to where the
+    // results had been.
+    LaunchedEffect(query.isBlank(), query.trim()) { if (visible) gridState.scrollToItem(0) }
 
     val profile = profiles.firstOrNull { it.kind == selected }
     val locked = profile != null && profile.quiet && profile.kind == ProfileKind.Private
@@ -404,8 +410,10 @@ fun AppDrawer(
                         items(shown, key = { it.key }) { app -> tile(app) }
                     }
                 }
-                val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
-                val pillBottom = if (imeVisible) 10.dp else navBottom + 14.dp
+                // 10 dp above the keyboard, or above the nav bar with it closed, moving with the keyboard as it
+                // slides. Read while placing, not composing: reading the keyboard's height here recomposed the
+                // whole drawer on every frame of the keyboard animation.
+                val imeInsets = WindowInsets.ime
                 DrawerSearchField(
                     query = query,
                     onQueryChange = { query = it },
@@ -414,18 +422,21 @@ fun AppDrawer(
                     floating = true,
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
-                        .padding(bottom = pillBottom)
-                        .then(if (searchFocused || query.isNotEmpty()) Modifier.fillMaxWidth(0.86f) else Modifier)
+                        .padding(bottom = 10.dp)
+                        .offset {
+                            val lift = (navBottom + 4.dp).roundToPx() - imeInsets.getBottom(this)
+                            androidx.compose.ui.unit.IntOffset(0, -lift.coerceAtLeast(0))
+                        }
                         .graphicsLayer {
                             // Slide down and shrink away like a drop sinking; spring back up.
                             val p = pillProgress
-                            translationY = (1f - p) * (size.height + pillBottom.toPx() + 24.dp.toPx())
+                            translationY = (1f - p) * (size.height + (navBottom + 38.dp).toPx())
                             val sc = 0.86f + 0.14f * p
                             scaleX = sc
                             scaleY = sc
                             alpha = p.coerceIn(0f, 1f)
                         }
-                        // Outside animateContentSize's clip, so the shadow stays a soft round glow.
+                        // Sized by the pill's own width animation (below it in the chain), so it stays a round glow.
                         .then(
                             if (fluid) {
                                 Modifier.dropShadow(
@@ -435,8 +446,7 @@ fun AppDrawer(
                             } else {
                                 Modifier
                             },
-                        )
-                        .animateContentSize(androidx.compose.animation.core.spring(dampingRatio = 0.72f, stiffness = 420f)),
+                        ),
                 )
                 if (letterIndex.size > 1) {
                     FastScroller(
@@ -487,40 +497,70 @@ private fun DrawerSearchField(
 ) {
     val cs = MaterialTheme.colorScheme
     val fluid = LocalFluid.current
-    // Floating: a compact frosted pill that hugs "Search apps", lifted on a soft shadow with a glassy rim;
-    // the call site stretches it out while you type.
-    val compact = floating && query.isEmpty()
+    var focused by remember { mutableStateOf(false) }
+    // Floating: a compact frosted pill that hugs "Search apps" and grows into a wide field when you tap it.
+    // The pill itself is measured at the animated width every frame, so its round ends stay round and its
+    // contents never jump (it used to grow inside a square clip, then snap left on the first letter).
+    val expanded = focused || query.isNotEmpty()
+    val grow = androidx.compose.animation.core.animateFloatAsState(
+        if (expanded) 1f else 0f,
+        androidx.compose.animation.core.spring(dampingRatio = 0.78f, stiffness = 420f),
+        label = "pillGrow",
+    )
+    // Hiding the keyboard (Back) ends the search session: the pill settles back unless there's a query.
+    if (floating && focused) {
+        val focusManager = LocalFocusManager.current
+        val ime = WindowInsets.ime
+        val density = LocalDensity.current
+        LaunchedEffect(Unit) {
+            var seen = false
+            androidx.compose.runtime.snapshotFlow { ime.getBottom(density) > 0 }.collect { open ->
+                if (open) seen = true else if (seen) focusManager.clearFocus()
+            }
+        }
+    }
+    val glass = fluid && app.kite.launcher.ui.fluid.LocalGlassBackdrop.current != null && app.kite.launcher.ui.fluid.lensSupported
     Surface(
         shape = CircleShape,
         color = when {
             !floating -> cs.surfaceContainerHighest
             // Real glass shows through: only a light frost on top of it.
-            fluid && app.kite.launcher.ui.fluid.LocalGlassBackdrop.current != null && app.kite.launcher.ui.fluid.lensSupported ->
-                cs.surfaceContainerHighest.copy(alpha = 0.35f)
+            glass -> cs.surfaceContainerHighest.copy(alpha = 0.35f)
             else -> cs.surfaceContainerHighest.copy(alpha = if (fluid) 0.9f else 1f)
         },
-        shadowElevation = if (floating && !(fluid && app.kite.launcher.ui.fluid.LocalGlassBackdrop.current != null && app.kite.launcher.ui.fluid.lensSupported)) 8.dp else 0.dp,
+        shadowElevation = if (floating && !glass) 8.dp else 0.dp,
         modifier = modifier
-            .then(if (floating) Modifier else Modifier.fillMaxWidth())
+            .then(
+                if (floating) {
+                    Modifier.layout { measurable, constraints ->
+                        val compact = 150.dp.roundToPx().coerceAtMost(constraints.maxWidth)
+                        val full = (constraints.maxWidth * 0.86f).toInt().coerceAtLeast(compact)
+                        val w = (compact + (full - compact) * grow.value).toInt().coerceIn(constraints.minWidth, constraints.maxWidth)
+                        val placeable = measurable.measure(constraints.copy(minWidth = w, maxWidth = w))
+                        layout(w, placeable.height) { placeable.place(0, 0) }
+                    }
+                } else {
+                    Modifier.fillMaxWidth()
+                },
+            )
             .height(if (floating) 44.dp else 48.dp)
-            // No shadow from the glass here: the call site's animateContentSize clips to the pill's box, which cut
-            // the soft shadow off square and left dark wedges in the pill's corners. The call site draws it instead.
             .then(if (floating && fluid) Modifier.liquidGlass(CircleShape, fill = 0.04f, rim = 0.5f, shadow = false) else Modifier),
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = if (compact) Arrangement.Center else Arrangement.Start,
-            modifier = (if (compact) Modifier else Modifier.fillMaxWidth())
-                .padding(start = if (floating) 16.dp else 18.dp, end = if (compact) 20.dp else 4.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = if (floating) 16.dp else 18.dp, end = if (query.isNotEmpty()) 4.dp else if (floating) 20.dp else 12.dp),
         ) {
             Icon(Icons.Rounded.Search, contentDescription = null, tint = if (floating) cs.primary else cs.onSurfaceVariant, modifier = Modifier.size(if (floating) 20.dp else 24.dp))
-            Box(if (compact) Modifier.padding(start = 8.dp) else Modifier.weight(1f).padding(start = 12.dp)) {
+            Box(Modifier.weight(1f).padding(start = if (floating) 8.dp else 12.dp), contentAlignment = Alignment.CenterStart) {
                 if (query.isEmpty()) {
                     Text(
                         "Search apps",
                         style = if (floating) MaterialTheme.typography.labelLarge else MaterialTheme.typography.bodyLarge,
                         color = cs.onSurfaceVariant,
                         maxLines = 1,
+                        softWrap = false,
                     )
                 }
                 BasicTextField(
@@ -531,14 +571,16 @@ private fun DrawerSearchField(
                     cursorBrush = SolidColor(cs.primary),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
                     keyboardActions = KeyboardActions(onGo = { onGo() }),
-                    modifier = (if (compact) Modifier.width(86.dp) else Modifier.fillMaxWidth())
-                        .onFocusChanged { onFocusChange(it.isFocused) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .onFocusChanged {
+                            focused = it.isFocused
+                            onFocusChange(it.isFocused)
+                        },
                 )
             }
             if (query.isNotEmpty()) {
                 IconButton(onClick = { onQueryChange("") }) { Icon(Icons.Rounded.Close, contentDescription = "Clear") }
-            } else if (!floating) {
-                Spacer(Modifier.width(12.dp))
             }
         }
     }
