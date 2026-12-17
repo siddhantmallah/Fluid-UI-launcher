@@ -21,6 +21,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.layout.Column
@@ -61,6 +62,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.boundsInRoot
@@ -222,9 +224,10 @@ fun HomeScreen(
                     pager = pager,
                     modifier = Modifier
                         .weight(1f)
-                        .padding(horizontal = 8.dp),
+                        .padding(horizontal = if (bookFold == null) gridMargin(settings) else 8.dp),
                 )
                 PageIndicator(pager, fg)
+                if (app.kite.launcher.ui.fluid.LocalGlass.current.on) Spacer(Modifier.height(4.dp))
                 // Unfolded like a book: the dock splits either side of the fold and the search bar keeps to one page.
                 val foldGap = bookFold?.let { with(density) { (it.right - it.left).toDp() } + 32.dp }
                 Dock(dock, settings, geometry, drag, actions, foldGap = foldGap)
@@ -252,7 +255,7 @@ private fun HomeSearchBar(settings: Settings, actions: HomeActions, modifier: Mo
             onLongPress = { barMenu = true },
             modifier = Modifier
                 .then(if (wide) Modifier.widthIn(max = 640.dp) else Modifier)
-                .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 12.dp),
+                .padding(horizontal = if (app.kite.launcher.ui.fluid.LocalGlass.current.on) 10.dp else 16.dp).padding(top = 6.dp, bottom = 12.dp),
         )
         if (barMenu) {
             SearchBarMenu(
@@ -294,7 +297,7 @@ private fun Dock(
         else -> Modifier
             .fillMaxWidth()
             .wrapContentWidth(Alignment.CenterHorizontally)
-            .widthIn(max = (iconSize + 72.dp) * slots.size.coerceAtLeast(1) + 16.dp)
+            .widthIn(max = if (glass) dockLimit(iconSize, slots.size) else (iconSize + 72.dp) * slots.size.coerceAtLeast(1) + 16.dp)
     }
     if (!vertical && foldGap == null) {
         PlatterDock(slots, settings, geometry, drag, actions, liquid, glass, outer)
@@ -307,7 +310,7 @@ private fun Dock(
                 Modifier
                     .matchParentSize()
                     .padding(horizontal = if (vertical) 2.dp else 12.dp, vertical = if (vertical) 12.dp else 2.dp)
-                    .liquidGlass(platter, fill = 0.2f, rim = 0.6f),
+                    .liquidGlass(platter, fill = 0.2f, rim = 0.6f, still = true),
             )
         }
         if (liquid) DockLiquid(drag, geometry, iconSize, Modifier.matchParentSize())
@@ -330,7 +333,7 @@ private fun Dock(
                     Row(
                         Modifier
                             .weight(1f)
-                            .then(if (glass) Modifier.liquidGlass(platter, fill = 0.2f, rim = 0.6f) else Modifier),
+                            .then(if (glass) Modifier.liquidGlass(platter, fill = 0.2f, rim = 0.6f, still = true) else Modifier),
                     ) {
                         for (i in range) {
                             DockCell(i, slots[i], settings, geometry, drag, actions, liquid, Modifier.weight(1f).height(iconSize + 24.dp))
@@ -348,9 +351,76 @@ private fun Dock(
 }
 
 /**
- * The phone dock, laid out like iOS: one glass platter inset from the screen edges, with the same breathing room
- * above, below and either side of the icons, and the icons evenly spread inside it. The icons shrink a little
- * when six large ones wouldn't otherwise fit, rather than running into the platter's rounded ends.
+ * Where the glass dock's icons go. iOS keeps the same strip of glass between the icons and the platter's edge all the way
+ * round, and stands the dock's icons exactly under the grid's columns. Both at once only work if the grid and the dock
+ * agree on their side margins, so the grid asks here too ([grid]).
+ */
+internal class DockMetrics(width: Dp, count: Int, wanted: Dp, trim: Float) {
+    /** Screen edge to platter. */
+    val margin = 10.dp
+    private val n = count.coerceAtLeast(1)
+
+    /** The icons' size: as set, or a touch less when that many wouldn't fit. [trim] of it on each side is empty. */
+    val icon: Dp = minOf(wanted, (width - margin * 2 - MIN_PAD * 2 - MIN_GAP * (n - 1)) / n / (1f - trim * 2)).coerceAtLeast(36.dp)
+    private val seen = icon * (1f - trim * 2)
+
+    /** Side margin of the grid and of the dock's row of icons. */
+    val grid: Dp = run {
+        val natural = 8.dp
+        val first = natural + (width - natural * 2) / n / 2 - seen / 2 // left edge of the first icon
+        if (n == 1 || first >= margin + MIN_PAD) natural
+        else ((margin + MIN_PAD + seen / 2 - width / (2 * n)) * n.toFloat() / (n - 1).toFloat()).coerceAtLeast(natural)
+    }
+
+    /** Glass either side of the row of icons, and above and below it. */
+    private val sides = grid + (width - grid * 2) / n / 2 - seen / 2 - margin
+    val pad: Dp = sides.coerceIn(MIN_PAD, 15.dp)
+    val height: Dp = seen + pad * 2
+
+    private companion object {
+        val MIN_PAD = 11.dp
+        val MIN_GAP = 6.dp
+    }
+}
+
+/** Some icon styles leave this much of their size empty on each side, for their shadow (see IconLooks). */
+@Composable
+internal fun iconTrim(): Float = when (app.kite.launcher.ui.components.LocalIconLook.current) {
+    app.kite.launcher.data.IconLook.IOS -> 0.035f
+    app.kite.launcher.data.IconLook.Raised -> 0.08f
+    else -> 0f
+}
+
+/** How far above the middle the tile sits, as a part of the icon's size: raised tiles throw their shadow down. */
+@Composable
+internal fun iconLift(): Float = if (app.kite.launcher.ui.components.LocalIconLook.current == app.kite.launcher.data.IconLook.Raised) 0.03f else 0f
+
+/** The grid's side margin: 8 dp, or what lines it up with the glass dock below it. */
+@Composable
+private fun gridMargin(settings: Settings): Dp {
+    if (!app.kite.launcher.ui.fluid.LocalGlass.current.on) return 8.dp
+    val width = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp
+    if (dockLimit(settings.iconSize.dp.dp, settings.homeColumns) < width) return 8.dp // a short dock in the middle of a wide screen
+    return DockMetrics(width, settings.homeColumns, settings.iconSize.dp.dp, iconTrim()).grid
+}
+
+/** The widest a glass dock gets: past this its icons would drift apart. */
+private fun dockLimit(icon: Dp, count: Int): Dp = (icon + 44.dp) * count.coerceAtLeast(1) + 20.dp
+
+/** The display's own corner radius at the bottom, so the dock's corners can follow it. */
+@Composable
+private fun screenCorner(): Dp {
+    if (android.os.Build.VERSION.SDK_INT < 31) return 0.dp
+    val view = androidx.compose.ui.platform.LocalView.current
+    val px = remember(view, androidx.compose.ui.platform.LocalConfiguration.current) {
+        view.rootWindowInsets?.getRoundedCorner(android.view.RoundedCorner.POSITION_BOTTOM_LEFT)?.radius ?: 0
+    }
+    return with(LocalDensity.current) { px.toDp() }
+}
+
+/**
+ * The phone dock. With Liquid Glass it's one platter laid out by [DockMetrics]; empty places close up so the apps stay
+ * together in the middle, and open again while something is being dragged.
  */
 @Composable
 private fun PlatterDock(
@@ -364,51 +434,52 @@ private fun PlatterDock(
     outer: Modifier,
 ) {
     val count = slots.size.coerceAtLeast(1)
-    val screenW = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp
-    androidx.compose.foundation.layout.BoxWithConstraints(outer.padding(horizontal = 10.dp)) {
-        // As many slots as the grid has columns, on a dock that spans the screen: the icons sit exactly under the
-        // grid's columns (the grid is inset 8 dp from the screen, the platter 10 dp). Spaced inside the platter
-        // instead, they were ~9 dp off the icons above them.
-        val alignToGrid = count == settings.homeColumns && maxWidth + 20.dp >= screenW - 1.dp
-        val inner = if (alignToGrid) (-2).dp else 10.dp // platter edge to the first and last icon's cell
-        val gap = 6.dp // least room between two icons
-        val fit = (maxWidth - inner * 2) / count - gap
-        val icon = minOf(settings.iconSize.dp.dp, fit).coerceAtLeast(36.dp)
-        val padV = 8.dp // plus AppTile's own 8 dp: 16 dp of glass above and below each icon
-        val height = icon + 16.dp + padV * 2
-        val shape = androidx.compose.foundation.shape.RoundedCornerShape(minOf(height / 2, 34.dp))
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .height(height)
-                // Clear glass: what's behind bends at the rim, with only a breath of frost on top.
-                .then(if (glass) Modifier.liquidGlass(shape, fill = 0.07f, rim = 0.75f) else Modifier),
-        ) {
+    androidx.compose.foundation.layout.BoxWithConstraints(outer) {
+        val full = maxWidth
+        val metrics = DockMetrics(full, count, settings.iconSize.dp.dp, iconTrim())
+        val icon = if (glass) metrics.icon else settings.iconSize.dp.dp
+        val height = if (glass) metrics.height else icon + 32.dp
+        val grid = if (glass) metrics.grid else 8.dp
+        val corner = maxOf(icon * 0.26f + metrics.pad, screenCorner() - metrics.margin).coerceIn(24.dp, 44.dp)
+        val shape = androidx.compose.foundation.shape.RoundedCornerShape(minOf(height / 2, corner))
+        val dark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+        Box(Modifier.fillMaxWidth().height(height), contentAlignment = Alignment.Center) {
+            Box(
+                Modifier
+                    .matchParentSize()
+                    .padding(horizontal = metrics.margin)
+                    .then(
+                        // A whisper of the theme's own shade, so the glass goes dark and light with everything else.
+                        if (glass) Modifier.liquidGlass(shape, tint = if (dark) DarkGlass else Color.White, fill = if (dark) 0.3f else 0.2f, rim = 0.75f, still = true)
+                        else Modifier,
+                    ),
+            )
             if (liquid) DockLiquid(drag, geometry, icon, Modifier.matchParentSize())
+            val lift = if (glass) icon * iconLift() else 0.dp
+            val pitch = (full - grid * 2) / count
             Row(
                 Modifier
                     .onGloballyPositioned { geometry.dock = it.boundsInRoot() }
                     .fillMaxSize()
-                    .then(
-                        if (inner >= 0.dp) Modifier.padding(horizontal = inner)
-                        else Modifier.layout { m, c ->
-                            // Reach a little past the platter's sides (padding can't be negative).
-                            val extra = (-inner).roundToPx()
-                            val w = c.maxWidth + extra * 2
-                            val p = m.measure(c.copy(minWidth = w, maxWidth = w))
-                            layout(c.maxWidth, p.height) { p.place(-extra, 0) }
-                        },
-                    )
-                    .padding(vertical = padV),
+                    .padding(top = lift * 2),
+                horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                val anything = slots.any { it.app != null || it.folderName != null }
                 slots.forEachIndexed { i, slot ->
-                    DockCell(i, slot, settings, geometry, drag, actions, liquid, Modifier.weight(1f).fillMaxHeight(), iconOverride = icon)
+                    val open = !glass || !anything || drag.active || slot.app != null || slot.folderName != null
+                    val share by androidx.compose.animation.core.animateFloatAsState(
+                        if (open) 1f else 0f, androidx.compose.animation.core.spring(dampingRatio = 0.8f, stiffness = 380f), label = "dockSlot",
+                    )
+                    DockCell(i, slot, settings, geometry, drag, actions, liquid, Modifier.width(pitch * share.coerceAtLeast(0f)).fillMaxHeight(), iconOverride = icon)
                 }
             }
         }
     }
 }
+
+/** Glass in the dark theme. */
+private val DarkGlass = Color(0xFF15171C)
 
 @Composable
 private fun DockCell(
@@ -448,7 +519,8 @@ private fun DockCell(
             },
             onDrag = actions::dragTo,
             onDragEnd = actions::endDrag,
-            modifier = Modifier.graphicsLayer { alpha = if (draggedSlot == index) 0.2f else 1f },
+            // The tile's own padding may reach past a slim platter; held to its height, the icon would shrink instead.
+            modifier = Modifier.wrapContentHeight(unbounded = true).graphicsLayer { alpha = if (draggedSlot == index) 0.2f else 1f },
         )
     }
 }
@@ -491,12 +563,13 @@ fun PixelSearchBar(
         SearchBarStyle.Solid -> cs.primary
         else -> onWallpaper
     }
+    val barTint = if (app.kite.launcher.ui.fluid.LocalGlass.current.on && cs.surface.luminance() < 0.5f) DarkGlass else Color.White
     val look = when (style) {
-        SearchBarStyle.Glass, SearchBarStyle.Compact -> Modifier.liquidGlass(shape, fill = 0.22f, rim = 0.6f)
+        SearchBarStyle.Glass, SearchBarStyle.Compact -> Modifier.liquidGlass(shape, tint = barTint, fill = if (barTint == DarkGlass) 0.3f else 0.22f, rim = 0.6f, still = true)
         SearchBarStyle.Solid -> Modifier.shadow(6.dp, shape).clip(shape).background(cs.surfaceContainerHigh)
         SearchBarStyle.Outline -> Modifier.clip(shape).border(1.5.dp, onWallpaper.copy(alpha = 0.7f), shape)
         SearchBarStyle.Rainbow -> Modifier
-            .liquidGlass(shape, fill = 0.16f, rim = 0f)
+            .liquidGlass(shape, fill = 0.16f, rim = 0f, still = true)
             .border(2.dp, Brush.sweepGradient(listOf(Color(0xFF4285F4), Color(0xFFEA4335), Color(0xFFFBBC05), Color(0xFF34A853), Color(0xFF4285F4))), shape)
     }
     Box(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {

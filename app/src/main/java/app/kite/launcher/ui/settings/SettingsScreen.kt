@@ -1,5 +1,10 @@
 package app.kite.launcher.ui.settings
 
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.foundation.gestures.animateScrollBy
 import app.kite.launcher.ui.adaptive.readableWidth
 import androidx.compose.ui.draw.clip
 import app.kite.launcher.system.AppLock
@@ -373,6 +378,8 @@ fun SettingsScreen(settings: Settings, onBack: () -> Unit) {
 
     val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     var query by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
+    var open by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
+    val density = androidx.compose.ui.platform.LocalDensity.current
     val glass = app.kite.launcher.ui.fluid.LocalGlass.current
     val pageColor = MaterialTheme.colorScheme.surface.let { if (glass.on) it.copy(alpha = (0.92f - 0.55f * glass.amount).coerceIn(0.25f, 1f)) else it }
     Scaffold(
@@ -387,10 +394,10 @@ fun SettingsScreen(settings: Settings, onBack: () -> Unit) {
                 scrollBehavior = scroll,
                 colors = if (glass.on) {
                     // Scrolled under the title, the rows used to show straight through the see-through page colour
-                    // and collide with it: the collapsed bar gets a near-solid backing.
+                    // and collide with it: the collapsed bar is solid.
                     TopAppBarDefaults.largeTopAppBarColors(
                         containerColor = androidx.compose.ui.graphics.Color.Transparent,
-                        scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.96f),
+                        scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
                     )
                 } else {
                     TopAppBarDefaults.largeTopAppBarColors()
@@ -398,20 +405,27 @@ fun SettingsScreen(settings: Settings, onBack: () -> Unit) {
             )
         },
     ) { padding ->
-        androidx.compose.runtime.CompositionLocalProvider(LocalSettingsQuery provides query) {
-        // Tablets and unfolded foldables: a centred, readable column (one side of a bent fold) instead of rows stretched edge to edge.
-        LazyColumn(
-            modifier = Modifier.readableWidth(),
-            contentPadding = PaddingValues(top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding() + 24.dp),
+        androidx.compose.runtime.CompositionLocalProvider(
+            LocalSettingsQuery provides query,
+            // The rows of a section that has just opened pour in, like the page did.
+            app.kite.launcher.ui.fluid.LocalPourIn provides remember(open) { app.kite.launcher.ui.fluid.PourIn() },
         ) {
-            item { SettingsSearchField(query) { query = it } }
-            if (!isDefault && query.isBlank()) {
-                item {
-                    DefaultLauncherCard { roleRequest.launch(SystemActions.homeRoleIntent(context)) }
-                }
+        // Tablets and unfolded foldables: a centred, readable column (one side of a bent fold) instead of rows stretched edge to edge.
+        val list = androidx.compose.foundation.lazy.rememberLazyListState()
+        // One section open at a time, so the page stays short; its heading moves up to the top.
+        LaunchedEffect(open) {
+            val key = "section-" + (open ?: return@LaunchedEffect)
+            androidx.compose.runtime.withFrameNanos {}
+            val heading = list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == key } ?: return@LaunchedEffect
+// The big title folds away with it: scrolling from code doesn't move the bar by itself.
+            launch {
+                val bar = scroll.state
+                androidx.compose.animation.core.animate(bar.heightOffset, bar.heightOffsetLimit, animationSpec = androidx.compose.animation.core.spring(stiffness = 300f)) { v, _ -> bar.heightOffset = v }
             }
-
-            item { SectionHeader("Updates") }
+            list.animateScrollBy(heading.offset - with(density) { 8.dp.toPx() }, androidx.compose.animation.core.spring(stiffness = 300f))
+        }
+        val unseenNews = remember(showChangelog) { WhatsNew.pending(context) != null }
+        fun androidx.compose.foundation.lazy.LazyListScope.updateRow() {
             item {
                 val subtitle = when (val u = playUpdate) {
                     is PlayUpdates.State.Available -> "Update available · tap to download"
@@ -428,581 +442,605 @@ fun SettingsScreen(settings: Settings, onBack: () -> Unit) {
                     }
                 }
             }
-            item {
-                // After an update the row carries a dot until you open it; nothing pops up over the home screen.
-                var unseen by remember { mutableStateOf(WhatsNew.pending(context) != null) }
-                ClickRow(
-                    "What's new",
-                    if (unseen) "New in ${BuildConfig.VERSION_NAME}" else "Changes in each version",
-                    Icons.Outlined.NewReleases,
-                    dot = unseen,
-                ) {
-                    if (unseen) { WhatsNew.markSeen(context); unseen = false }
-                    showChangelog = true
-                }
-            }
-            item {
-                ClickRow("Run setup again", "Home app, look, clock, widgets and apps", Icons.Outlined.Restore) {
-                    scope.launch { prefs.put(app.kite.launcher.ui.setup.SetupKeys.setupDone, false); onBack() }
-                }
-            }
-            item {
-                ClickRow("Reset settings", "Back to the defaults; your home screen stays", Icons.Outlined.SettingsBackupRestore) { showReset = true }
-            }
-
-            item { SectionHeader("Fluid AI") }
-            item {
-                SwitchRow(
-                    "On-device intelligence",
-                    "Gemini Nano writes your Today briefing, names folders, understands requests in search and answers questions — nothing leaves your phone",
-                    Icons.Outlined.AutoAwesome,
-                    settings.aiEnabled,
-                ) { put(Keys.aiEnabled, it) }
-            }
-            if (settings.aiEnabled) {
+        }
+        LazyColumn(
+            state = list,
+            modifier = Modifier.readableWidth(),
+            contentPadding = PaddingValues(top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding() + 24.dp),
+        ) {
+            item { SettingsSearchField(query) { query = it } }
+            if (!isDefault && query.isBlank()) {
                 item {
-                    val hint = when (aiStatus) {
-                        KiteAI.Status.Ready -> "Ready — running on this phone"
-                        KiteAI.Status.Downloadable -> "Tap to download Gemini Nano (Wi-Fi recommended)"
-                        KiteAI.Status.Downloading -> "Downloading the model…"
-                        KiteAI.Status.Unavailable -> "This phone doesn't support Gemini Nano yet — Fluid AI uses its built-in smarts instead"
-                        else -> aiStatus.label
-                    }
-                    ClickRow("Model: ${aiStatus.label}", hint, Icons.Outlined.Info) {
-                        if (aiStatus == KiteAI.Status.Downloadable) KiteAI.download() else KiteAI.refresh()
-                    }
+                    DefaultLauncherCard { roleRequest.launch(SystemActions.homeRoleIntent(context)) }
                 }
             }
 
-            item { SectionHeader("Look & feel") }
-            item {
-                SwitchRow(
-                    "Motion effects",
-                    "Tilt to move the wallpaper and glass, shake to undo, solid panels in sunlight",
-                    Icons.Outlined.ScreenRotation,
-                    settings.motionSensors,
-                ) { put(Keys.motionSensors, it) }
-            }
-            item {
-                SwitchRow(
-                    "Fluid design",
-                    if (app.kite.launcher.ui.components.rememberReducedMotion()) "Paused while the phone's animations are off"
-                    else "Liquid glass, wallpaper blur, gooey menus and a search that drips from the camera",
-                    Icons.Outlined.WaterDrop,
-                    settings.fluidDesign,
-                ) { put(Keys.fluidDesign, it) }
-            }
-            item {
-                SwitchRow(
-                    "Liquid Glass",
-                    "See-through glass for the dock, drawer, menus and settings",
-                    Icons.Outlined.BlurOn,
-                    settings.liquidGlass,
-                ) { put(Keys.liquidGlass, it) }
-            }
-            if (settings.liquidGlass) {
-                item {
-                    if (settingsMatch("Liquid Glass", "Glass clarity")) {
-                        var amount by remember(settings.glassAmount) { mutableStateOf(settings.glassAmount) }
-                        Column(Modifier.pourIn().settingsTile().padding(start = 72.dp, end = 20.dp, top = 6.dp, bottom = 8.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text("Glass clarity", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-                                Text(
-                                    when {
-                                        amount < 0.3f -> "Frosted"
-                                        amount < 0.7f -> "Balanced"
-                                        else -> "Crystal clear"
-                                    },
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = MaterialTheme.colorScheme.primary,
-                                )
-                            }
-                            androidx.compose.material3.Slider(
-                                value = amount,
-                                onValueChange = { amount = it },
-                                onValueChangeFinished = { put(Keys.glassAmount, amount) },
-                            )
-                        }
-                    }
-                }
-            }
-            if (settings.liquidGlass && app.kite.launcher.ui.fluid.lensSupported && ownWallpaper == null) {
-                item {
-                    ClickRow(
-                        "Let the glass bend your wallpaper",
-                        "Android keeps your wallpaper hidden from other apps, so the glass can only frost it. Set your wallpaper once from Fluid AI (pick the same photo) and the glass refracts it like on iPhone.",
-                        Icons.Outlined.Wallpaper,
-                    ) { showWallpapers = true }
-                }
-            }
-            item {
-                ClickRow(
-                    when {
-                        applyingWallpaper -> "Applying wallpaper…"
-                        ownWallpaper != null -> "Moving wallpaper: on"
-                        else -> "Wallpapers"
-                    },
-                    if (ownWallpaper != null) "Glides with your pages, zooms and blurs with the drawer · tap to change"
-                    else "Original art, free photos or your own picture — it glides across pages (works on Samsung too)",
-                    Icons.Outlined.Wallpaper,
-                ) {
-                    showWallpapers = true
-                }
-            }
-            if (ownWallpaper != null) {
-                item {
-                    ClickRow("Use the phone's wallpaper engine instead", "Stops Fluid AI drawing the wallpaper (it won't scroll on Samsung)", Icons.Outlined.Restore) {
-                        WallpaperStore.clear(context)
-                    }
-                }
-            }
-            item {
-                ChoiceRow("Theme", Icons.Outlined.Brightness6, ThemeMode.entries, settings.themeMode, { it.label }) {
-                    put(Keys.themeMode, it.name)
-                }
-            }
-            if (Build.VERSION.SDK_INT >= 31) {
-                item {
-                    SwitchRow("Wallpaper colours", "Material You palette from your wallpaper", Icons.Outlined.Palette, settings.dynamicColor) {
-                        put(Keys.dynamicColor, it)
-                    }
-                }
-            }
-            if (Build.VERSION.SDK_INT >= 33) {
-                item {
-                    SwitchRow("Themed icons", "Tint supported app icons to match your theme", Icons.Outlined.AutoAwesome, settings.themedIcons) {
-                        put(Keys.themedIcons, it)
-                    }
-                }
-                if (settings.themedIcons) {
-                    item {
-                        SwitchRow("Theme every app", "Make themed icons for apps that don't have one", Icons.Outlined.AutoAwesome, settings.themeAllIcons) {
-                            put(Keys.themeAllIcons, it)
-                        }
-                    }
-                }
-            }
-            item {
-                IconShapeRow(settings.iconShape) { put(Keys.iconShape, it.name) }
-            }
-            item {
-                if (settingsMatch("Icon style", "iOS 3D Pixel ASCII", settings.iconLook.blurb)) {
-                    Column(Modifier.pourIn().settingsTile().padding(horizontal = 16.dp, vertical = 12.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            IconBadge(Icons.Outlined.Brush, "Icon style")
-                            Column(Modifier.padding(start = 16.dp)) {
-                                Text("Icon style", style = MaterialTheme.typography.bodyLarge)
-                                Text(settings.iconLook.blurb, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                        }
-                        IconStylePicker(settings.iconLook, { put(Keys.iconLook, it.name) }, Modifier.padding(start = 56.dp, top = 12.dp))
-                    }
-                }
-            }
-            item {
-                ChoiceRow("Icon tone", Icons.Outlined.DarkMode, app.kite.launcher.data.IconTone.entries, settings.iconTone, { it.label }) {
-                    put(Keys.iconTone, it.name)
-                }
-            }
-            item {
-                ChoiceRow("Icon size", Icons.Outlined.PhotoSizeSelectSmall, IconSize.entries, settings.iconSize, { it.label }) {
-                    put(Keys.iconSize, it.name)
-                }
-            }
-            item {
-                ChoiceRow("Clock style", Icons.Outlined.Schedule, app.kite.launcher.data.ClockStyle.entries, settings.clockStyle, { it.label }) {
-                    put(Keys.clockStyle, it.name)
-                }
-            }
-            item {
-                ChoiceRow("App drawer columns", Icons.Outlined.GridView, listOf(4, 5, 6), settings.drawerColumns, { it.toString() }) {
-                    put(Keys.drawerColumns, it)
-                }
-            }
+            // Something waiting to be installed shouldn't hide inside a section.
+            if (playUpdate != PlayUpdates.State.None && query.isBlank()) updateRow()
 
-            item { SectionHeader("Home screen") }
-            item {
-                // Tablets have room for a bigger grid.
-                val big = androidx.compose.ui.platform.LocalConfiguration.current.smallestScreenWidthDp >= 600
-                ChoiceRow("Grid columns", Icons.Outlined.ViewModule, if (big) (3..8).toList() else listOf(3, 4, 5, 6), settings.homeColumns, { it.toString() }) {
-                    put(Keys.homeColumns, it)
-                }
-            }
-            item {
-                val big = androidx.compose.ui.platform.LocalConfiguration.current.smallestScreenWidthDp >= 600
-                ChoiceRow("Grid rows", Icons.Outlined.TableRows, if (big) (4..8).toList() else listOf(4, 5, 6, 7), settings.homeRows, { it.toString() }) {
-                    put(Keys.homeRows, it)
-                }
-            }
-            item {
-                SwitchRow("App names on home screen", null, Icons.AutoMirrored.Outlined.Label, settings.homeLabels) { put(Keys.homeLabels, it) }
-            }
-            item {
-                SwitchRow("Search bar", "Pixel-style bar with voice and Lens · long-press it on home to restyle", Icons.Outlined.Search, settings.showSearchBar) { put(Keys.showSearchBar, it) }
-            }
-            if (settings.showSearchBar) {
+            section("look", "Look & glass", "Theme, wallpaper, Liquid Glass, motion", Icons.Outlined.Palette, open, query, onOpen = { open = it }) {
                 item {
-                    ClickRow("Search bar style", settings.searchBarStyle.label, Icons.Outlined.Search) { showBarStyle = true }
-                }
-            }
-            item {
-                val packs = remember { IconPacks.installed(context) }
-                val currentPack = packs.firstOrNull { it.packageName == settings.iconPack }?.label ?: "App icons (no pack)"
-                ClickRow("Icon pack", if (packs.isEmpty()) "No icon packs installed — tap to find some" else currentPack, Icons.Outlined.Palette) { showIconPacks = true }
-            }
-            item {
-                ChoiceRow("Notification dots", Icons.Outlined.NotificationsActive, DotStyle.entries, settings.dotStyle, { it.label }) {
-                    put(Keys.dotStyle, it.name)
-                    if (it != DotStyle.Off && !mediaOn) kite.media.openAccessSettings(context)
-                }
-            }
-            if (settings.dotStyle != DotStyle.Off && !mediaOn) {
-                item {
-                    ClickRow("Allow notification access", "Needed to show dots — Fluid AI never stores or sends notifications", Icons.Outlined.Info) {
-                        kite.media.openAccessSettings(context)
+                    ChoiceRow("Theme", Icons.Outlined.Brightness6, ThemeMode.entries, settings.themeMode, { it.label }) {
+                        put(Keys.themeMode, it.name)
                     }
                 }
-            }
-            item {
-                SwitchRow("Add new apps to home screen", "Newly installed apps get an icon in the first free spot", Icons.AutoMirrored.Outlined.AddToHomeScreen, settings.autoAddApps) {
-                    put(Keys.autoAddApps, it)
-                }
-            }
-            item {
-                SwitchRow("Suggestions in app drawer", "A row of apps you're likely to open, above the A–Z list", Icons.Outlined.Apps, settings.drawerSuggestions) {
-                    put(Keys.drawerSuggestions, it)
-                }
-            }
-            item {
-                val buddyOn = app.kite.launcher.ui.mascot.anime.rememberDrawerBuddy()
-                SwitchRow(
-                    "Buddy in the app drawer",
-                    "Your buddy hangs from the camera while the drawer is open · tap, hold or grab and swing them",
-                    Icons.Outlined.Face,
-                    buddyOn,
-                ) { app.kite.launcher.ui.mascot.anime.BuddySettings.setDrawerBuddy(context, it) }
-            }
-            item {
-                val buddy = app.kite.launcher.ui.mascot.anime.rememberBuddy()
-                ChoiceRow(
-                    "Your buddy",
-                    Icons.Outlined.EmojiPeople,
-                    app.kite.launcher.ui.mascot.anime.Buddy.entries,
-                    buddy,
-                    label = { it.label },
-                ) { app.kite.launcher.ui.mascot.anime.BuddySettings.setBuddy(context, it) }
-            }
-            if (app.kite.launcher.ui.mascot.anime.BuddySettings.drawerBuddy) item {
-                ChoiceRow(
-                    "When you pull or spin them",
-                    Icons.AutoMirrored.Outlined.VolumeUp,
-                    app.kite.launcher.ui.mascot.anime.BuddyFeedback.entries,
-                    app.kite.launcher.ui.mascot.anime.BuddySettings.feedback,
-                    label = { it.label },
-                ) { app.kite.launcher.ui.mascot.anime.BuddySettings.setFeedback(context, it) }
-            }
-            item {
-                SwitchRow("Categories in app drawer", "Sort apps into Social, Games, Money and more instead of A–Z", Icons.Outlined.Category, settings.drawerCategories) {
-                    put(Keys.drawerCategories, it)
-                }
-            }
-            item {
-                SwitchRow("Quiet mode", "A calm home: what's next, a to-do list, a focus timer and your apps as words. Grey icons, no badges", Icons.Outlined.SelfImprovement, settings.quietMode) {
-                    put(Keys.quietMode, it)
-                }
-            }
-            item {
-                ChoiceRow("Quiet mode clock", Icons.Outlined.Schedule, app.kite.launcher.data.QuietClockStyle.entries, settings.quietClock, { it.label }) {
-                    put(Keys.quietClock, it.name)
-                }
-            }
-            item {
-                val userData by prefs.userData.collectAsStateWithLifecycle(UserData())
-                val installed by context.kite.apps.apps.collectAsStateWithLifecycle()
-                // Only apps still on the phone: an uninstalled app keeps its mark but there's nothing to pause.
-                val count = remember(userData.mindful, installed) { installed.map { it.key }.toSet().count { it in userData.mindful } }
-                ClickRow(
-                    "Pause before opening",
-                    when (count) {
-                        0 -> "Take one slow breath before an app opens. Choose the apps"
-                        1 -> "One breath first · 1 app"
-                        else -> "One breath first · $count apps"
-                    },
-                    Icons.Outlined.SelfImprovement,
-                ) { showMindful = true }
-            }
-            item { WorkHoursSection(settings) }
-            item {
-                SwitchRow(
-                    "Context homes",
-                    "Separate layouts for morning, work, evening and weekend, switched by time, work hours or home Wi-Fi. Each learns from how you arrange it.",
-                    Icons.Outlined.Layers,
-                    settings.contextHomes,
-                ) { put(Keys.contextHomes, it) }
-            }
-            if (settings.contextHomes) {
-                item {
-                    val userData by prefs.userData.collectAsStateWithLifecycle(UserData())
-                    val wifiSet = settings.homeNetwork.isNotBlank()
-                    ClickRow(
-                        if (wifiSet) "Home Wi-Fi is set" else "Use this Wi-Fi as home",
-                        (userData.contextName?.let { "Showing your $it home now · " } ?: "") +
-                            if (wifiSet) "Tap to replace it with the Wi-Fi you're on" else "On home Wi-Fi you never get the Work home",
-                        Icons.Outlined.Wifi,
-                    ) {
-                        val print = app.kite.launcher.system.ContextHomes.wifiFingerprint(context)
-                        if (print == null) app.kite.launcher.system.SystemActions.toast(context, "Connect to your home Wi-Fi first")
-                        else {
-                            put(Keys.homeNetwork, print)
-                            app.kite.launcher.system.SystemActions.toast(context, "This Wi-Fi is now home")
-                        }
-                    }
-                }
-                item {
-                    ClickRow("Relearn context homes", "Forget the saved layouts; each context starts again from your current home", Icons.Outlined.Restore) {
-                        scope.launch { prefs.resetContexts() }
-                        app.kite.launcher.system.SystemActions.toast(context, "Context homes will learn again from now")
-                    }
-                }
-            }
-            item {
-                SwitchRow("Contrast-aware icons", "Icon names switch tone and get a soft backing wherever the wallpaper behind them is busy", Icons.Outlined.Contrast, settings.contrastIcons) {
-                    put(Keys.contrastIcons, it)
-                }
-            }
-            item {
-                SwitchRow("Charging animation", "A small capsule drips from the camera with the level and time to full when you plug in", Icons.Outlined.BatteryChargingFull, settings.chargingGlow) {
-                    put(Keys.chargingGlow, it)
-                }
-            }
-            item {
-                SwitchRow("Notification digest in Today", "Three lines about everything unread. Locked, hidden and Private Space apps are left out.", Icons.Outlined.Summarize, settings.todayDigest) {
-                    put(Keys.todayDigest, it)
-                }
-            }
-            item {
-                SwitchRow("Linux mode", "Turn the home screen into a desktop with a terminal and a live system monitor. Type exit to leave.", Icons.Outlined.Terminal, settings.linuxMode) {
-                    put(Keys.linuxMode, it)
-                }
-            }
-            item {
-                val nm = context.getSystemService(android.app.NotificationManager::class.java)
-                if (nm != null && !nm.isNotificationPolicyAccessGranted) {
-                    ClickRow("Allow silence commands", "Lets \"silence my phone until my meeting ends\" turn on Do Not Disturb", Icons.Outlined.DoNotDisturbOn) {
-                        app.kite.launcher.system.SystemActions.start(context, android.content.Intent(android.provider.Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
-                    }
-                }
-            }
-            item {
-                SwitchRow("Allow home screen rotation", "Rotate Fluid AI with your phone (big screens always rotate)", Icons.Outlined.ScreenRotation, settings.allowRotation) {
-                    put(Keys.allowRotation, it)
-                }
-            }
-            item {
-                SwitchRow("Suggested apps in dock", "Empty dock spots fill with apps you're likely to open", Icons.Outlined.AutoAwesome, settings.dockSuggestions) {
-                    put(Keys.dockSuggestions, it)
-                }
-            }
-            item {
-                SwitchRow(
-                    "Smarter suggestions",
-                    if (usageOn) "Using Android app usage" else "Learn from all app use, not just launches from Fluid AI (Usage access)",
-                    Icons.Outlined.Insights,
-                    usageOn,
-                ) { Usage.openSettings(context) }
-            }
-            item {
-                val userData by prefs.userData.collectAsStateWithLifecycle(UserData())
-                if (userData.blockedSuggestions.isNotEmpty()) {
-                    ClickRow("Reset suggestions", "${userData.blockedSuggestions.size} app(s) set to \"Don't suggest\"", Icons.Outlined.Restore) {
-                        scope.launch { prefs.clearBlockedSuggestions() }
-                    }
-                }
-            }
-
-            item { SectionHeader("At a Glance") }
-            item {
-                SwitchRow("Weather", "Approximate location, from Open-Meteo", Icons.Outlined.WbSunny, settings.weather && locationOn) { checked ->
-                    if (checked && !locationOn) locationPermission.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
-                    else put(Keys.weather, checked)
-                }
-            }
-            item {
-                SwitchRow("Upcoming events", "Your next meeting from Calendar", Icons.Outlined.Event, settings.calendarEvents && calendarOn) { checked ->
-                    if (checked && !calendarOn) calendarPermission.launch(Manifest.permission.READ_CALENDAR)
-                    else put(Keys.calendarEvents, checked)
-                }
-            }
-            item {
-                SwitchRow(
-                    "Now Playing",
-                    if (settings.nowPlaying && !mediaOn) "Needs notification access — tap to allow" else "Music playing on this phone, with play/pause and skip",
-                    Icons.Outlined.MusicNote,
-                    settings.nowPlaying && mediaOn,
-                ) { checked ->
-                    put(Keys.nowPlaying, checked)
-                    if (checked && !mediaOn) kite.media.openAccessSettings(context)
-                }
-            }
-            item {
-                SwitchRow(
-                    "Live updates",
-                    if (settings.glanceLive && !mediaOn) "Needs notification access — tap to allow"
-                    else "Directions, timers, deliveries, downloads and missed calls. Locked apps are left out.",
-                    Icons.Outlined.Timer,
-                    settings.glanceLive && mediaOn,
-                ) { checked ->
-                    put(Keys.glanceLive, checked)
-                    if (checked && !mediaOn) kite.media.openAccessSettings(context)
-                }
-            }
-            if (settings.weather && locationOn) item {
-                SwitchRow("Sun, air and tomorrow", "Strong sun, bad air, sunset and tomorrow's weather, when they matter", Icons.Outlined.WbTwilight, settings.glanceOutdoors) {
-                    put(Keys.glanceOutdoors, it)
-                }
-            }
-            item {
-                SwitchRow(
-                    "Travel times",
-                    if (settings.trafficKey.isBlank()) "Estimated drive time to your next event and your commute (uses approximate location)"
-                    else "Drive time to your next event and your commute (uses approximate location)",
-                    Icons.Outlined.DirectionsCar,
-                    settings.travelTimes && locationOn,
-                ) { checked ->
-                    if (checked && !locationOn) travelPermission.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
-                    else put(Keys.travelTimes, checked)
-                }
-            }
-            if (settings.travelTimes) {
-                item {
-                    ClickRow(
-                        "Home address",
-                        when {
-                            settings.homeAddress.isBlank() -> "Not set — shown on weekday evenings"
-                            settings.homePlace.isBlank() -> "Not verified — tap to pick the exact place · ${settings.homeAddress}"
-                            else -> "✓ ${settings.homeAddress}"
-                        },
-                        Icons.Outlined.Home,
-                    ) { pickingPlace = true }
-                }
-                item {
-                    ClickRow(
-                        "Work address",
-                        when {
-                            settings.workAddress.isBlank() -> "Not set — shown on weekday mornings"
-                            settings.workPlace.isBlank() -> "Not verified — tap to pick the exact place · ${settings.workAddress}"
-                            else -> "✓ ${settings.workAddress}"
-                        },
-                        Icons.Outlined.Work,
-                    ) { pickingPlace = false }
-                }
-                item {
-                    ClickRow(
-                        "Live traffic",
-                        if (settings.trafficKey.isBlank()) "Off, so drive times are an estimated range for the time of day. Add a free TomTom key for the real time."
-                        else "On (TomTom)",
-                        Icons.Outlined.Traffic,
-                    ) { editing = Triple("TomTom API key", settings.trafficKey, Keys.trafficKey) }
-                }
-            }
-            item {
-                ClickRow("Add widgets", "Long-press an empty spot on the home screen → Widgets", Icons.Outlined.Widgets) {}
-            }
-
-            item { SectionHeader("Gestures") }
-            item {
-                ChoiceRow("Swipe down on home screen", Icons.Outlined.Swipe, SwipeDownAction.entries, settings.swipeDown, { it.label }) {
-                    put(Keys.swipeDown, it.name)
-                    if (it == SwipeDownAction.Notifications && !a11yOn) showA11y = true
-                }
-            }
-            if (Build.VERSION.SDK_INT >= 28) {
                 item {
                     SwitchRow(
-                        "Double-tap to lock",
-                        if (settings.doubleTapLock && !a11yOn) "Needs \"Fluid AI gestures\" in Accessibility — tap to set up"
-                        else "Turns the screen off when you double-tap an empty spot",
-                        Icons.Outlined.Lock,
-                        settings.doubleTapLock,
-                        onRowClick = if (settings.doubleTapLock && !a11yOn) ({ showA11y = true }) else null,
-                    ) { checked ->
-                        put(Keys.doubleTapLock, checked)
-                        if (checked && !a11yOn) showA11y = true
+                        "Liquid Glass",
+                        "See-through glass for the dock, drawer, menus and settings",
+                        Icons.Outlined.BlurOn,
+                        settings.liquidGlass,
+                    ) { put(Keys.liquidGlass, it) }
+                }
+                if (settings.liquidGlass) {
+                    item {
+                        if (settingsMatch("Liquid Glass", "Glass clarity")) {
+                            var amount by remember(settings.glassAmount) { mutableStateOf(settings.glassAmount) }
+                            Column(Modifier.pourIn().settingsTile().padding(start = 72.dp, end = 20.dp, top = 6.dp, bottom = 8.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text("Glass clarity", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                                    Text(
+                                        when {
+                                            amount < 0.3f -> "Frosted"
+                                            amount < 0.7f -> "Balanced"
+                                            else -> "Crystal clear"
+                                        },
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
+                                }
+                                androidx.compose.material3.Slider(
+                                    value = amount,
+                                    onValueChange = { amount = it },
+                                    onValueChangeFinished = { put(Keys.glassAmount, amount) },
+                                )
+                            }
+                        }
+                    }
+                }
+                if (settings.liquidGlass && app.kite.launcher.ui.fluid.lensSupported && ownWallpaper == null) {
+                    item {
+                        ClickRow(
+                            "Let the glass bend your wallpaper",
+                            "Android blurs your wallpaper behind the glass, but Fluid AI can't see it. Pick the same photo here and the glass also bends it at the edges.",
+                            Icons.Outlined.Wallpaper,
+                        ) { showWallpapers = true }
+                    }
+                }
+                item {
+                    ClickRow(
+                        when {
+                            applyingWallpaper -> "Applying wallpaper…"
+                            ownWallpaper != null -> "Moving wallpaper: on"
+                            else -> "Wallpapers"
+                        },
+                        if (ownWallpaper != null) "Glides with your pages, zooms and blurs with the drawer · tap to change"
+                        else "Original art, free photos or your own picture — it glides across pages (works on Samsung too)",
+                        Icons.Outlined.Wallpaper,
+                    ) {
+                        showWallpapers = true
+                    }
+                }
+                if (ownWallpaper != null) {
+                    item {
+                        ClickRow("Use the phone's wallpaper engine instead", "Stops Fluid AI drawing the wallpaper (it won't scroll on Samsung)", Icons.Outlined.Restore) {
+                            WallpaperStore.clear(context)
+                        }
+                    }
+                }
+                item {
+                    ClickRow("Phone's wallpaper settings", "Android's own wallpaper and style page", Icons.Outlined.Wallpaper) { SystemActions.openWallpaperPicker(context) }
+                }
+                if (Build.VERSION.SDK_INT >= 31) {
+                    item {
+                        SwitchRow("Wallpaper colours", "Material You palette from your wallpaper", Icons.Outlined.Palette, settings.dynamicColor) {
+                            put(Keys.dynamicColor, it)
+                        }
+                    }
+                }
+                item {
+                    SwitchRow(
+                        "Fluid design",
+                        if (app.kite.launcher.ui.components.rememberReducedMotion()) "Paused while the phone's animations are off"
+                        else "Liquid glass, wallpaper blur, gooey menus and a search that drips from the camera",
+                        Icons.Outlined.WaterDrop,
+                        settings.fluidDesign,
+                    ) { put(Keys.fluidDesign, it) }
+                }
+                item {
+                    SwitchRow(
+                        "Motion effects",
+                        "Tilt to move the wallpaper and glass, shake to undo, solid panels in sunlight",
+                        Icons.Outlined.ScreenRotation,
+                        settings.motionSensors,
+                    ) { put(Keys.motionSensors, it) }
+                }
+                item {
+                    SwitchRow("Charging animation", "A small capsule drips from the camera with the level and time to full when you plug in", Icons.Outlined.BatteryChargingFull, settings.chargingGlow) {
+                        put(Keys.chargingGlow, it)
                     }
                 }
             }
-            item {
-                VolumeStyleSection(settings.volumeStyle, a11yOn) { showA11y = true }
-            }
-
-            item { SectionHeader("Search") }
-            item {
-                SwitchRow("Search contacts", "Show matching contacts in search results", Icons.Outlined.Contacts, settings.searchContacts && ContactsSearch.hasPermission(context)) { checked ->
-                    if (checked && !ContactsSearch.hasPermission(context)) contactsPermission.launch(Manifest.permission.READ_CONTACTS)
-                    else put(Keys.searchContacts, checked)
+            section("icons", "Icons", "Style, size, shape, packs and dots", Icons.Outlined.Apps, open, query, onOpen = { open = it }) {
+                item {
+                    if (settingsMatch("Icon style", "iOS 3D Pixel ASCII", settings.iconLook.blurb)) {
+                        Column(Modifier.pourIn().settingsTile().padding(horizontal = 16.dp, vertical = 12.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                IconBadge(Icons.Outlined.Brush, "Icon style")
+                                Column(Modifier.padding(start = 16.dp)) {
+                                    Text("Icon style", style = MaterialTheme.typography.bodyLarge)
+                                    Text(settings.iconLook.blurb, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                            IconStylePicker(settings.iconLook, { put(Keys.iconLook, it.name) }, Modifier.padding(start = 56.dp, top = 12.dp))
+                        }
+                    }
+                }
+                item {
+                    ChoiceRow("Icon tone", Icons.Outlined.DarkMode, app.kite.launcher.data.IconTone.entries, settings.iconTone, { it.label }) {
+                        put(Keys.iconTone, it.name)
+                    }
+                }
+                item {
+                    ChoiceRow("Icon size", Icons.Outlined.PhotoSizeSelectSmall, IconSize.entries, settings.iconSize, { it.label }) {
+                        put(Keys.iconSize, it.name)
+                    }
+                }
+                item {
+                    IconShapeRow(settings.iconShape) { put(Keys.iconShape, it.name) }
+                }
+                item {
+                    val packs = remember { IconPacks.installed(context) }
+                    val currentPack = packs.firstOrNull { it.packageName == settings.iconPack }?.label ?: "App icons (no pack)"
+                    ClickRow("Icon pack", if (packs.isEmpty()) "No icon packs installed — tap to find some" else currentPack, Icons.Outlined.Palette) { showIconPacks = true }
+                }
+                if (Build.VERSION.SDK_INT >= 33) {
+                    item {
+                        SwitchRow("Themed icons", "Tint supported app icons to match your theme", Icons.Outlined.AutoAwesome, settings.themedIcons) {
+                            put(Keys.themedIcons, it)
+                        }
+                    }
+                    if (settings.themedIcons) {
+                        item {
+                            SwitchRow("Theme every app", "Make themed icons for apps that don't have one", Icons.Outlined.AutoAwesome, settings.themeAllIcons) {
+                                put(Keys.themeAllIcons, it)
+                            }
+                        }
+                    }
+                }
+                item {
+                    ChoiceRow("Notification dots", Icons.Outlined.NotificationsActive, DotStyle.entries, settings.dotStyle, { it.label }) {
+                        put(Keys.dotStyle, it.name)
+                        if (it != DotStyle.Off && !mediaOn) kite.media.openAccessSettings(context)
+                    }
+                }
+                if (settings.dotStyle != DotStyle.Off && !mediaOn) {
+                    item {
+                        ClickRow("Allow notification access", "Needed to show dots — Fluid AI never stores or sends notifications", Icons.Outlined.Info) {
+                            kite.media.openAccessSettings(context)
+                        }
+                    }
+                }
+                item {
+                    SwitchRow("Contrast-aware icons", "Icon names switch tone and get a soft backing wherever the wallpaper behind them is busy", Icons.Outlined.Contrast, settings.contrastIcons) {
+                        put(Keys.contrastIcons, it)
+                    }
                 }
             }
-            item {
-                SwitchRow("Frequently used apps", "Suggestions when search opens", Icons.Outlined.History, settings.showSuggestions) {
-                    put(Keys.showSuggestions, it)
+            section("home", "Home screen & dock", "Grid, names, clock and search bar", Icons.Outlined.Home, open, query, onOpen = { open = it }) {
+                item {
+                    // Tablets have room for a bigger grid.
+                    val big = androidx.compose.ui.platform.LocalConfiguration.current.smallestScreenWidthDp >= 600
+                    ChoiceRow("Grid columns", Icons.Outlined.ViewModule, if (big) (3..8).toList() else listOf(3, 4, 5, 6), settings.homeColumns, { it.toString() }) {
+                        put(Keys.homeColumns, it)
+                    }
+                }
+                item {
+                    val big = androidx.compose.ui.platform.LocalConfiguration.current.smallestScreenWidthDp >= 600
+                    ChoiceRow("Grid rows", Icons.Outlined.TableRows, if (big) (4..8).toList() else listOf(4, 5, 6, 7), settings.homeRows, { it.toString() }) {
+                        put(Keys.homeRows, it)
+                    }
+                }
+                item {
+                    SwitchRow("App names on home screen", null, Icons.AutoMirrored.Outlined.Label, settings.homeLabels) { put(Keys.homeLabels, it) }
+                }
+                item {
+                    ChoiceRow("Clock style", Icons.Outlined.Schedule, app.kite.launcher.data.ClockStyle.entries, settings.clockStyle, { it.label }) {
+                        put(Keys.clockStyle, it.name)
+                    }
+                }
+                item {
+                    SwitchRow("Search bar", "Pixel-style bar with voice and Lens · long-press it on home to restyle", Icons.Outlined.Search, settings.showSearchBar) { put(Keys.showSearchBar, it) }
+                }
+                if (settings.showSearchBar) {
+                    item {
+                        ClickRow("Search bar style", settings.searchBarStyle.label, Icons.Outlined.Search) { showBarStyle = true }
+                    }
+                }
+                item {
+                    SwitchRow("Suggested apps in dock", "Empty dock spots fill with apps you're likely to open", Icons.Outlined.AutoAwesome, settings.dockSuggestions) {
+                        put(Keys.dockSuggestions, it)
+                    }
+                }
+                item {
+                    SwitchRow("Add new apps to home screen", "Newly installed apps get an icon in the first free spot", Icons.AutoMirrored.Outlined.AddToHomeScreen, settings.autoAddApps) {
+                        put(Keys.autoAddApps, it)
+                    }
+                }
+                item {
+                    SwitchRow("Allow home screen rotation", "Rotate Fluid AI with your phone (big screens always rotate)", Icons.Outlined.ScreenRotation, settings.allowRotation) {
+                        put(Keys.allowRotation, it)
+                    }
+                }
+                item {
+                    ClickRow("Add widgets", "Long-press an empty spot on the home screen → Widgets", Icons.Outlined.Widgets) {}
                 }
             }
-            item {
-                ClickRow("Web search engine", settings.webEngine.label, Icons.Outlined.Public) { showEngines = true }
-            }
-
-            item { SectionHeader("Apps") }
-            item {
-                SwitchRow(
-                    "Generated app groups",
-                    "Fluid AI groups your apps (Social, Games, Money, Photos…) at the top of the app drawer",
-                    Icons.Outlined.AutoAwesomeMosaic,
-                    settings.autoGroups,
-                ) { put(Keys.autoGroups, it) }
-            }
-            item {
-                val userData by prefs.userData.collectAsStateWithLifecycle(UserData())
-                ClickRow("Hidden apps", if (userData.hidden.isEmpty()) "None" else "${userData.hidden.size} hidden", Icons.Outlined.VisibilityOff) {
-                    showHidden = true
+            section("drawer", "App drawer", "Columns, groups and your buddy", Icons.Outlined.GridView, open, query, onOpen = { open = it }) {
+                item {
+                    ChoiceRow("App drawer columns", Icons.Outlined.GridView, listOf(4, 5, 6), settings.drawerColumns, { it.toString() }) {
+                        put(Keys.drawerColumns, it)
+                    }
+                }
+                item {
+                    SwitchRow("Suggestions in app drawer", "A row of apps you're likely to open, above the A–Z list", Icons.Outlined.Apps, settings.drawerSuggestions) {
+                        put(Keys.drawerSuggestions, it)
+                    }
+                }
+                item {
+                    SwitchRow("Categories in app drawer", "Sort apps into Social, Games, Money and more instead of A–Z", Icons.Outlined.Category, settings.drawerCategories) {
+                        put(Keys.drawerCategories, it)
+                    }
+                }
+                item {
+                    SwitchRow(
+                        "Generated app groups",
+                        "Fluid AI groups your apps (Social, Games, Money, Photos…) at the top of the app drawer",
+                        Icons.Outlined.AutoAwesomeMosaic,
+                        settings.autoGroups,
+                    ) { put(Keys.autoGroups, it) }
+                }
+                item {
+                    val buddyOn = app.kite.launcher.ui.mascot.anime.rememberDrawerBuddy()
+                    SwitchRow(
+                        "Buddy in the app drawer",
+                        "Your buddy hangs from the camera while the drawer is open · tap, hold or grab and swing them",
+                        Icons.Outlined.Face,
+                        buddyOn,
+                    ) { app.kite.launcher.ui.mascot.anime.BuddySettings.setDrawerBuddy(context, it) }
+                }
+                item {
+                    val buddy = app.kite.launcher.ui.mascot.anime.rememberBuddy()
+                    ChoiceRow(
+                        "Your buddy",
+                        Icons.Outlined.EmojiPeople,
+                        app.kite.launcher.ui.mascot.anime.Buddy.entries,
+                        buddy,
+                        label = { it.label },
+                    ) { app.kite.launcher.ui.mascot.anime.BuddySettings.setBuddy(context, it) }
+                }
+                if (app.kite.launcher.ui.mascot.anime.BuddySettings.drawerBuddy) item {
+                    ChoiceRow(
+                        "Your buddy's sound and vibration",
+                        Icons.AutoMirrored.Outlined.VolumeUp,
+                        app.kite.launcher.ui.mascot.anime.BuddyFeedback.entries,
+                        app.kite.launcher.ui.mascot.anime.BuddySettings.feedback,
+                        label = { it.label },
+                    ) { app.kite.launcher.ui.mascot.anime.BuddySettings.setFeedback(context, it) }
                 }
             }
-            item {
-                val userData by prefs.userData.collectAsStateWithLifecycle(UserData())
-                val count = userData.locked.size
-                // Re-checked on every return to Settings: the screen lock may have been set or removed meanwhile.
-                var secure by remember { mutableStateOf(AppLock.canLock(context)) }
-                LifecycleResumeEffect(Unit) {
-                    secure = AppLock.canLock(context)
-                    onPauseOrDispose {}
+            section("glance", "At a Glance & Today", "Weather, events, music, travel times", Icons.Outlined.WbSunny, open, query, onOpen = { open = it }) {
+                item {
+                    SwitchRow("Weather", "Approximate location, from Open-Meteo", Icons.Outlined.WbSunny, settings.weather && locationOn) { checked ->
+                        if (checked && !locationOn) locationPermission.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
+                        else put(Keys.weather, checked)
+                    }
                 }
-                val subtitle = when {
-                    count == 0 -> "Ask for your fingerprint, face or PIN before an app opens"
-                    !secure -> "Paused until you set a screen lock · ${if (count == 1) "1 app" else "$count apps"} on the list"
-                    count == 1 -> "1 app locked"
-                    else -> "$count apps locked"
+                item {
+                    SwitchRow("Upcoming events", "Your next meeting from Calendar", Icons.Outlined.Event, settings.calendarEvents && calendarOn) { checked ->
+                        if (checked && !calendarOn) calendarPermission.launch(Manifest.permission.READ_CALENDAR)
+                        else put(Keys.calendarEvents, checked)
+                    }
                 }
-                ClickRow("App lock", subtitle, Icons.Outlined.Lock) {
-                    showLocked = true
+                item {
+                    SwitchRow(
+                        "Now Playing",
+                        if (settings.nowPlaying && !mediaOn) "Needs notification access — tap to allow" else "Music playing on this phone, with play/pause and skip",
+                        Icons.Outlined.MusicNote,
+                        settings.nowPlaying && mediaOn,
+                    ) { checked ->
+                        put(Keys.nowPlaying, checked)
+                        if (checked && !mediaOn) kite.media.openAccessSettings(context)
+                    }
+                }
+                item {
+                    SwitchRow(
+                        "Live updates",
+                        if (settings.glanceLive && !mediaOn) "Needs notification access — tap to allow"
+                        else "Directions, timers, deliveries, downloads and missed calls. Locked apps are left out.",
+                        Icons.Outlined.Timer,
+                        settings.glanceLive && mediaOn,
+                    ) { checked ->
+                        put(Keys.glanceLive, checked)
+                        if (checked && !mediaOn) kite.media.openAccessSettings(context)
+                    }
+                }
+                if (settings.weather && locationOn) item {
+                    SwitchRow("Sun, air and tomorrow", "Strong sun, bad air, sunset and tomorrow's weather, when they matter", Icons.Outlined.WbTwilight, settings.glanceOutdoors) {
+                        put(Keys.glanceOutdoors, it)
+                    }
+                }
+                item {
+                    SwitchRow(
+                        "Travel times",
+                        if (settings.trafficKey.isBlank()) "Estimated drive time to your next event and your commute (uses approximate location)"
+                        else "Drive time to your next event and your commute (uses approximate location)",
+                        Icons.Outlined.DirectionsCar,
+                        settings.travelTimes && locationOn,
+                    ) { checked ->
+                        if (checked && !locationOn) travelPermission.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
+                        else put(Keys.travelTimes, checked)
+                    }
+                }
+                if (settings.travelTimes) {
+                    item {
+                        ClickRow(
+                            "Home address",
+                            when {
+                                settings.homeAddress.isBlank() -> "Not set — shown on weekday evenings"
+                                settings.homePlace.isBlank() -> "Not verified — tap to pick the exact place · ${settings.homeAddress}"
+                                else -> "✓ ${settings.homeAddress}"
+                            },
+                            Icons.Outlined.Home,
+                        ) { pickingPlace = true }
+                    }
+                    item {
+                        ClickRow(
+                            "Work address",
+                            when {
+                                settings.workAddress.isBlank() -> "Not set — shown on weekday mornings"
+                                settings.workPlace.isBlank() -> "Not verified — tap to pick the exact place · ${settings.workAddress}"
+                                else -> "✓ ${settings.workAddress}"
+                            },
+                            Icons.Outlined.Work,
+                        ) { pickingPlace = false }
+                    }
+                    item {
+                        ClickRow(
+                            "Live traffic",
+                            if (settings.trafficKey.isBlank()) "Off, so drive times are an estimated range for the time of day. Add a free TomTom key for the real time."
+                            else "On (TomTom)",
+                            Icons.Outlined.Traffic,
+                        ) { editing = Triple("TomTom API key", settings.trafficKey, Keys.trafficKey) }
+                    }
+                }
+                item {
+                    SwitchRow("Notification digest in Today", "Three lines about everything unread. Locked, hidden and Private Space apps are left out.", Icons.Outlined.Summarize, settings.todayDigest) {
+                        put(Keys.todayDigest, it)
+                    }
                 }
             }
-            item {
-                ClickRow("Wallpaper & style", null, Icons.Outlined.Wallpaper) { SystemActions.openWallpaperPicker(context) }
-            }
-
-            item { BackupSection() }
-
-            item { SectionHeader("About") }
-            item {
-                ClickRow("Fluid AI Launcher ${BuildConfig.VERSION_NAME}", "Swipe up: apps · Swipe down: search · Long-press & drag: arrange", Icons.Outlined.Info) {}
-            }
-            item {
-                ClickRow("Privacy policy", "What stays on your phone, and what doesn't", Icons.Outlined.Lock) {
-                    SystemActions.start(context, android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(SystemActions.PRIVACY_URL)))
+            section("focus", "Quiet mode & focus", "A calm home, pauses and work hours", Icons.Outlined.SelfImprovement, open, query, onOpen = { open = it }) {
+                item {
+                    SwitchRow("Quiet mode", "A calm home: what's next, a to-do list, a focus timer and your apps as words. Grey icons, no badges", Icons.Outlined.SelfImprovement, settings.quietMode) {
+                        put(Keys.quietMode, it)
+                    }
+                }
+                item {
+                    ChoiceRow("Quiet mode clock", Icons.Outlined.Schedule, app.kite.launcher.data.QuietClockStyle.entries, settings.quietClock, { it.label }) {
+                        put(Keys.quietClock, it.name)
+                    }
+                }
+                item {
+                    val userData by prefs.userData.collectAsStateWithLifecycle(UserData())
+                    val installed by context.kite.apps.apps.collectAsStateWithLifecycle()
+                    // Only apps still on the phone: an uninstalled app keeps its mark but there's nothing to pause.
+                    val count = remember(userData.mindful, installed) { installed.map { it.key }.toSet().count { it in userData.mindful } }
+                    ClickRow(
+                        "Pause before opening",
+                        when (count) {
+                            0 -> "Take one slow breath before an app opens. Choose the apps"
+                            1 -> "One breath first · 1 app"
+                            else -> "One breath first · $count apps"
+                        },
+                        Icons.Outlined.SelfImprovement,
+                    ) { showMindful = true }
+                }
+                item { WorkHoursSection(settings) }
+                item {
+                    SwitchRow(
+                        "Context homes",
+                        "Separate layouts for morning, work, evening and weekend, switched by time, work hours or home Wi-Fi. Each learns from how you arrange it.",
+                        Icons.Outlined.Layers,
+                        settings.contextHomes,
+                    ) { put(Keys.contextHomes, it) }
+                }
+                if (settings.contextHomes) {
+                    item {
+                        val userData by prefs.userData.collectAsStateWithLifecycle(UserData())
+                        val wifiSet = settings.homeNetwork.isNotBlank()
+                        ClickRow(
+                            if (wifiSet) "Home Wi-Fi is set" else "Use this Wi-Fi as home",
+                            (userData.contextName?.let { "Showing your $it home now · " } ?: "") +
+                                if (wifiSet) "Tap to replace it with the Wi-Fi you're on" else "On home Wi-Fi you never get the Work home",
+                            Icons.Outlined.Wifi,
+                        ) {
+                            val print = app.kite.launcher.system.ContextHomes.wifiFingerprint(context)
+                            if (print == null) app.kite.launcher.system.SystemActions.toast(context, "Connect to your home Wi-Fi first")
+                            else {
+                                put(Keys.homeNetwork, print)
+                                app.kite.launcher.system.SystemActions.toast(context, "This Wi-Fi is now home")
+                            }
+                        }
+                    }
+                    item {
+                        ClickRow("Relearn context homes", "Forget the saved layouts; each context starts again from your current home", Icons.Outlined.Restore) {
+                            scope.launch { prefs.resetContexts() }
+                            app.kite.launcher.system.SystemActions.toast(context, "Context homes will learn again from now")
+                        }
+                    }
                 }
             }
-            item {
-                ClickRow("Report an AI response", "Flag something Fluid AI wrote that was wrong or offensive", Icons.Outlined.Flag) {
-                    showAiReport = true
+            section("search", "Search & suggestions", "Contacts, web, suggested apps", Icons.Outlined.Search, open, query, onOpen = { open = it }) {
+                item {
+                    SwitchRow("Search contacts", "Show matching contacts in search results", Icons.Outlined.Contacts, settings.searchContacts && ContactsSearch.hasPermission(context)) { checked ->
+                        if (checked && !ContactsSearch.hasPermission(context)) contactsPermission.launch(Manifest.permission.READ_CONTACTS)
+                        else put(Keys.searchContacts, checked)
+                    }
+                }
+                item {
+                    SwitchRow("Frequently used apps", "Suggestions when search opens", Icons.Outlined.History, settings.showSuggestions) {
+                        put(Keys.showSuggestions, it)
+                    }
+                }
+                item {
+                    ClickRow("Web search engine", settings.webEngine.label, Icons.Outlined.Public) { showEngines = true }
+                }
+                item {
+                    SwitchRow(
+                        "Smarter suggestions",
+                        if (usageOn) "Using Android app usage" else "Learn from all app use, not just launches from Fluid AI (Usage access)",
+                        Icons.Outlined.Insights,
+                        usageOn,
+                    ) { Usage.openSettings(context) }
+                }
+                item {
+                    val userData by prefs.userData.collectAsStateWithLifecycle(UserData())
+                    if (userData.blockedSuggestions.isNotEmpty()) {
+                        ClickRow("Reset suggestions", "${userData.blockedSuggestions.size} app(s) set to \"Don't suggest\"", Icons.Outlined.Restore) {
+                            scope.launch { prefs.clearBlockedSuggestions() }
+                        }
+                    }
+                }
+            }
+            section("gestures", "Gestures & volume", "Swipe down, double-tap, volume panel", Icons.Outlined.Swipe, open, query, onOpen = { open = it }) {
+                item {
+                    ChoiceRow("Swipe down on home screen", Icons.Outlined.Swipe, SwipeDownAction.entries, settings.swipeDown, { it.label }) {
+                        put(Keys.swipeDown, it.name)
+                        if (it == SwipeDownAction.Notifications && !a11yOn) showA11y = true
+                    }
+                }
+                if (Build.VERSION.SDK_INT >= 28) {
+                    item {
+                        SwitchRow(
+                            "Double-tap to lock",
+                            if (settings.doubleTapLock && !a11yOn) "Needs \"Fluid AI gestures\" in Accessibility — tap to set up"
+                            else "Turns the screen off when you double-tap an empty spot",
+                            Icons.Outlined.Lock,
+                            settings.doubleTapLock,
+                            onRowClick = if (settings.doubleTapLock && !a11yOn) ({ showA11y = true }) else null,
+                        ) { checked ->
+                            put(Keys.doubleTapLock, checked)
+                            if (checked && !a11yOn) showA11y = true
+                        }
+                    }
+                }
+                item {
+                    VolumeStyleSection(settings.volumeStyle, a11yOn) { showA11y = true }
+                }
+            }
+            section("privacy", "Privacy & app lock", "Hidden and locked apps, policy", Icons.Outlined.Lock, open, query, onOpen = { open = it }) {
+                item {
+                    val userData by prefs.userData.collectAsStateWithLifecycle(UserData())
+                    val count = userData.locked.size
+                    // Re-checked on every return to Settings: the screen lock may have been set or removed meanwhile.
+                    var secure by remember { mutableStateOf(AppLock.canLock(context)) }
+                    LifecycleResumeEffect(Unit) {
+                        secure = AppLock.canLock(context)
+                        onPauseOrDispose {}
+                    }
+                    val subtitle = when {
+                        count == 0 -> "Ask for your fingerprint, face or PIN before an app opens"
+                        !secure -> "Paused until you set a screen lock · ${if (count == 1) "1 app" else "$count apps"} on the list"
+                        count == 1 -> "1 app locked"
+                        else -> "$count apps locked"
+                    }
+                    ClickRow("App lock", subtitle, Icons.Outlined.Lock) {
+                        showLocked = true
+                    }
+                }
+                item {
+                    val userData by prefs.userData.collectAsStateWithLifecycle(UserData())
+                    ClickRow("Hidden apps", if (userData.hidden.isEmpty()) "None" else "${userData.hidden.size} hidden", Icons.Outlined.VisibilityOff) {
+                        showHidden = true
+                    }
+                }
+                item {
+                    ClickRow("Privacy policy", "What stays on your phone, and what doesn't", Icons.Outlined.Lock) {
+                        SystemActions.start(context, android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(SystemActions.PRIVACY_URL)))
+                    }
+                }
+            }
+            section("smart", "Smart features", "On-device AI and Linux mode", Icons.Outlined.AutoAwesome, open, query, onOpen = { open = it }) {
+                item {
+                    SwitchRow(
+                        "On-device intelligence",
+                        "Gemini Nano writes your Today briefing, names folders, understands requests in search and answers questions — nothing leaves your phone",
+                        Icons.Outlined.AutoAwesome,
+                        settings.aiEnabled,
+                    ) { put(Keys.aiEnabled, it) }
+                }
+                if (settings.aiEnabled) {
+                    item {
+                        val hint = when (aiStatus) {
+                            KiteAI.Status.Ready -> "Ready — running on this phone"
+                            KiteAI.Status.Downloadable -> "Tap to download Gemini Nano (Wi-Fi recommended)"
+                            KiteAI.Status.Downloading -> "Downloading the model…"
+                            KiteAI.Status.Unavailable -> "This phone doesn't support Gemini Nano yet — Fluid AI uses its built-in smarts instead"
+                            else -> aiStatus.label
+                        }
+                        ClickRow("Model: ${aiStatus.label}", hint, Icons.Outlined.Info) {
+                            if (aiStatus == KiteAI.Status.Downloadable) KiteAI.download() else KiteAI.refresh()
+                        }
+                    }
+                }
+                item {
+                    val nm = context.getSystemService(android.app.NotificationManager::class.java)
+                    if (nm != null && !nm.isNotificationPolicyAccessGranted) {
+                        ClickRow("Allow silence commands", "Lets \"silence my phone until my meeting ends\" turn on Do Not Disturb", Icons.Outlined.DoNotDisturbOn) {
+                            app.kite.launcher.system.SystemActions.start(context, android.content.Intent(android.provider.Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
+                        }
+                    }
+                }
+                item {
+                    ClickRow("Report an AI response", "Flag something Fluid AI wrote that was wrong or offensive", Icons.Outlined.Flag) {
+                        showAiReport = true
+                    }
+                }
+                item {
+                    SwitchRow("Linux mode", "Turn the home screen into a desktop with a terminal and a live system monitor. Type exit to leave.", Icons.Outlined.Terminal, settings.linuxMode) {
+                        put(Keys.linuxMode, it)
+                    }
+                }
+            }
+            section("backup", "Backup & reset", "Save, restore or start again", Icons.Outlined.Backup, open, query, onOpen = { open = it }) {
+                item { BackupSection() }
+                item {
+                    ClickRow("Run setup again", "Home app, look, clock, widgets and apps", Icons.Outlined.Restore) {
+                        scope.launch { prefs.put(app.kite.launcher.ui.setup.SetupKeys.setupDone, false); onBack() }
+                    }
+                }
+                item {
+                    ClickRow("Reset settings", "Back to the defaults; your home screen stays", Icons.Outlined.SettingsBackupRestore) { showReset = true }
+                }
+            }
+            section("about", "About & updates", "Version, what's new", Icons.Outlined.Info, open, query, dot = unseenNews, onOpen = { open = it }) {
+                updateRow()
+                item {
+                    // After an update the row carries a dot until you open it; nothing pops up over the home screen.
+                    var unseen by remember { mutableStateOf(WhatsNew.pending(context) != null) }
+                    ClickRow(
+                        "What's new",
+                        if (unseen) "New in ${BuildConfig.VERSION_NAME}" else "Changes in each version",
+                        Icons.Outlined.NewReleases,
+                        dot = unseen,
+                    ) {
+                        if (unseen) { WhatsNew.markSeen(context); unseen = false }
+                        showChangelog = true
+                    }
+                }
+                item {
+                    ClickRow("Fluid AI Launcher ${BuildConfig.VERSION_NAME}", "Swipe up: apps · Swipe down: search · Long-press & drag: arrange", Icons.Outlined.Info) {}
                 }
             }
         }
@@ -1325,14 +1363,53 @@ private fun DefaultLauncherCard(onClick: () -> Unit) {
     }
 }
 
+/** A group of settings behind one heading; tap it to open or close. A search looks inside every group, open or not. */
+private fun androidx.compose.foundation.lazy.LazyListScope.section(
+    id: String,
+    title: String,
+    blurb: String,
+    icon: ImageVector,
+    open: String?,
+    query: String,
+    dot: Boolean = false,
+    onOpen: (String?) -> Unit,
+    rows: androidx.compose.foundation.lazy.LazyListScope.() -> Unit,
+) {
+    val searching = query.isNotBlank()
+    if (!searching) {
+        item(key = "section-$id") {
+            SectionCard(title, blurb, icon, id == open, dot, Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null)) { onOpen(if (id == open) null else id) }
+        }
+    }
+    if (searching || id == open) rows()
+    if (!searching && id == open) item { androidx.compose.foundation.layout.Spacer(Modifier.size(10.dp)) }
+}
+
 @Composable
-private fun SectionHeader(title: String) {
-    if (LocalSettingsQuery.current.isNotBlank()) return
-    Text(
-        title,
-        style = MaterialTheme.typography.titleSmall,
-        color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.pourIn().padding(start = 30.dp, end = 24.dp, top = 26.dp, bottom = 8.dp),
+private fun SectionCard(title: String, blurb: String, icon: ImageVector, open: Boolean, dot: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    val turn by androidx.compose.animation.core.animateFloatAsState(if (open) 180f else 0f, androidx.compose.animation.core.spring(dampingRatio = 0.8f, stiffness = 400f), label = "chevron")
+    ListItem(
+        headlineContent = { Text(title, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold, color = if (open) cs.primary else cs.onSurface) },
+        supportingContent = { Text(blurb) },
+        leadingContent = { IconBadge(icon, title) },
+        trailingContent = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (dot) {
+                    androidx.compose.foundation.layout.Box(Modifier.size(8.dp).background(cs.primary, androidx.compose.foundation.shape.CircleShape))
+                    androidx.compose.foundation.layout.Spacer(Modifier.size(8.dp))
+                }
+                Icon(androidx.compose.material.icons.Icons.Rounded.KeyboardArrowDown, contentDescription = null, tint = cs.onSurfaceVariant, modifier = Modifier.graphicsLayer { rotationZ = turn })
+            }
+        },
+        colors = androidx.compose.material3.ListItemDefaults.colors(containerColor = androidx.compose.ui.graphics.Color.Transparent),
+        modifier = modifier
+            .settingsTile()
+            .clickable(onClickLabel = if (open) "Close" else "Open", onClick = onClick)
+            .semantics {
+                heading()
+                stateDescription = if (open) "Open" else "Closed"
+            },
     )
 }
 
@@ -1588,7 +1665,6 @@ private fun BackupSection() {
     }
 
     Column {
-        SectionHeader("Backup & restore")
         ClickRow("Back up now", "Save your home screen, settings, icons and wallpaper to a file", Icons.Outlined.Backup) {
             if (busy == null) createFile.launch(Backup.suggestedName())
         }

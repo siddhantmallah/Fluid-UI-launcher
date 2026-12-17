@@ -786,6 +786,9 @@ private fun LauncherContent(vm: LauncherViewModel, onAddWidget: (AppWidgetProvid
     val wallBackdrop = remember(wallReady, wallGlass) {
         if (wallReady) app.kite.launcher.ui.fluid.GlassBackdrop(listOf(wallLayer), wallpaper = wallGlass) else null
     }
+    val systemGlass = remember(blurOk, wallReady, drawsOwnWallpaper, fluid, settings.quietMode) {
+        if (blurOk && fluid && !wallReady && !drawsOwnWallpaper && !settings.quietMode) app.kite.launcher.ui.fluid.SystemGlass(everyPiece = Build.VERSION.SDK_INT >= 37) else null
+    }
     // Over the home screen, floating glass (menus, folders) also bends the icons and widgets under it.
     val overlayBackdrop = remember(wallReady) {
         if (!wallReady) null else app.kite.launcher.ui.fluid.GlassBackdrop(listOf(wallLayer), listOf(homeLayer)) { drawer.progress == 0f }
@@ -824,6 +827,12 @@ private fun LauncherContent(vm: LauncherViewModel, onAddWidget: (AppWidgetProvid
                 modifier = Modifier.glassSource(if (wallReady) wallLayer else null),
             )
         } ?: systemWall?.takeIf { wallReady }?.let { app.kite.launcher.ui.fluid.SystemWallpaperSource(wallLayer, it) }
+        // A wallpaper Android keeps to itself (every live one): it blurs behind the glass for us.
+        systemGlass?.let { glass ->
+            app.kite.launcher.ui.fluid.SystemGlassHost(glass) {
+                (1f - drawer.progress) * (1f - searchReveal.value.coerceIn(0f, 1f)) * (1f - covered()) * ((unfurl.value - 0.8f) / 0.2f).coerceIn(0f, 1f)
+            }
+        }
         // Fades with the home screen, but never shrinks or slides with it.
         app.kite.launcher.ui.home.HomeScrim(if (settings.quietMode) !quietInk.light else darkText, alpha = { (1f - drawer.progress) * (1f - searchReveal.value.coerceIn(0f, 1f)) })
         app.kite.launcher.ui.home.QuietScrim(
@@ -834,6 +843,7 @@ private fun LauncherContent(vm: LauncherViewModel, onAddWidget: (AppWidgetProvid
             app.kite.launcher.ui.home.LocalQuietInk provides quietInk,
             app.kite.launcher.ui.fluid.LocalHomeAtRest provides homeAtRest,
             app.kite.launcher.ui.fluid.LocalGlassBackdrop provides wallBackdrop,
+            app.kite.launcher.ui.fluid.LocalSystemGlass provides systemGlass,
             app.kite.launcher.ui.fluid.LocalHomeHidden provides homeHidden,
         ) {
         HomeScreen(

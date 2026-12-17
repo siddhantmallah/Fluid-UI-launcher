@@ -3,6 +3,12 @@
 Newest first. Each "## version — date" section is shown in "What's new" after updating, and
 scripts/release.ps1 prints it as the Play Store release notes (keep it under 500 characters).
 
+## 1.4.7 — 2026-12-17
+- Liquid Glass now blurs any wallpaper, live ones too, behind the dock and search bar (and folders on Android 17).
+- The glass dock has even spacing, and its icons line up with the ones above.
+- Folders are the same size as your app icons.
+- Settings are sorted into 12 sections that open and close, so things are easier to find. Search still looks through everything.
+
 ## 1.4.6 — 2026-12-17
 - New Liquid Glass: clear folders, menus and Linux desktop with fine bright edges.
 - App icons redrawn as layered glass.

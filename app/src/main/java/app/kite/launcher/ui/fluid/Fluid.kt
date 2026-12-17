@@ -105,13 +105,19 @@ fun Modifier.liquidGlass(
     rim: Float = 0.55f,
     lens: Boolean = true,
     shadow: Boolean = true,
+    /** It never slides with a page: Android 12 to 16 can then blur the wallpaper behind it too. */
+    still: Boolean = false,
 ): Modifier =
     composed {
         val glass = LocalGlass.current
         val backdrop = LocalGlassBackdrop.current
+        val system = LocalSystemGlass.current
         if (lens && backdrop != null && lensSupported) {
             // Real glass: what's behind, bent at the edges, blurred and lit.
             lensGlass(shape, tint, fill, rim, glass, backdrop, shadow)
+        } else if (lens && system != null && (still || system.everyPiece)) {
+            // A wallpaper only Android can see: it does the blurring, the light and colour go on top.
+            blurredBySystem(system, shape).glassLayers(shape, tint, (fill * glass.fillScale).coerceIn(0f, 1f), (rim * glass.rimScale).coerceIn(0f, 1f))
         } else {
             glassLayers(shape, tint, (fill * glass.fillScale).coerceIn(0f, 1f), (rim * glass.rimScale).coerceIn(0f, 1f))
         }
@@ -119,7 +125,7 @@ fun Modifier.liquidGlass(
 
 /**
  * Glass where the backdrop can't be seen (another window, older Android): a clear body with Apple's lighting —
- * a hairline rim that catches the light along the top and bottom, and a breath of sheen — instead of a milky fill.
+ * a hairline rim that catches the light at two corners, and a breath of sheen — instead of a milky fill.
  */
 private fun Modifier.glassLayers(shape: Shape, tint: Color, fill: Float, rim: Float): Modifier =
     this
@@ -130,7 +136,7 @@ private fun Modifier.glassLayers(shape: Shape, tint: Color, fill: Float, rim: Fl
             val o = shape.createOutline(size, layoutDirection, this)
             val rimBrush = rimLight(rim)
             // The outer half of the stroke is clipped away: a hairline under 1 dp wide is left.
-            val rimStroke = androidx.compose.ui.graphics.drawscope.Stroke(1.4.dp.toPx())
+            val rimStroke = androidx.compose.ui.graphics.drawscope.Stroke(1.2.dp.toPx())
             val sheen = listOf(Color.White.copy(alpha = 0.09f * rim), Color.Transparent)
             onDrawBehind {
                 drawRect(
@@ -148,14 +154,20 @@ private fun Modifier.glassLayers(shape: Shape, tint: Color, fill: Float, rim: Fl
             }
         }
 
-/** Light from above along a glass edge, following the corners round: for shapes of any height. */
+/**
+ * Light along a glass edge, the way iOS lights it: it catches the top-left corner and, through the glass, the opposite
+ * one, and nearly dies away at the other two. The same all round, it would read as an outline.
+ */
 internal fun androidx.compose.ui.draw.CacheDrawScope.rimLight(rim: Float): Brush {
-    val turn = (minOf(26.dp.toPx(), size.height / 2f) / size.height.coerceAtLeast(1f)).coerceIn(0.01f, 0.5f)
     fun white(a: Float) = Color.White.copy(alpha = (a * rim).coerceIn(0f, 1f))
-    return Brush.verticalGradient(
-        0f to white(0.85f), turn * 0.45f to white(0.36f), turn to white(0.15f),
-        1f - turn to white(0.13f), 1f - turn * 0.45f to white(0.28f), 1f to white(0.62f),
-        endY = size.height,
+    // Lines of equal light run from corner to corner whatever the shape's proportions.
+    val vx = 0.5f / size.width.coerceAtLeast(1f)
+    val vy = 0.5f / size.height.coerceAtLeast(1f)
+    val k = 1f / (vx * vx + vy * vy)
+    return Brush.linearGradient(
+        0f to white(0.95f), 0.14f to white(0.7f), 0.36f to white(0.3f), 0.5f to white(0.2f),
+        0.64f to white(0.26f), 0.86f to white(0.5f), 1f to white(0.8f),
+        start = Offset.Zero, end = Offset(vx * k, vy * k),
     )
 }
 

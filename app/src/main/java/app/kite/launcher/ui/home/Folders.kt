@@ -180,27 +180,42 @@ fun FolderIcon(apps: List<AppItem>, size: Dp, themed: Boolean, modifier: Modifie
     val count = apps.sumOf { badges(it.entry) }
     val fluid = LocalFluid.current
     val cs = MaterialTheme.colorScheme
-    val shape = RoundedCornerShape(size * 0.34f)
+    // The same size, place and corners as the app icons next to it: some styles leave room for a shadow.
+    val ios = app.kite.launcher.ui.components.LocalIconLook.current == app.kite.launcher.data.IconLook.IOS
+    val inset = size * iconTrim()
+    val lift = size * iconLift()
+    val tile = size - inset * 2
+    val shape = RoundedCornerShape(tile * if (ios) 0.29f else 0.34f)
     Box(modifier.size(size)) {
         Box(
             Modifier
                 .fillMaxSize()
+                .offset(y = -lift)
+                .padding(inset)
                 .then(
                     if (fluid) Modifier.liquidGlass(shape, tint = Color.White, fill = 0.34f, rim = 0.7f)
                     else Modifier.clip(shape).background(cs.secondaryContainer.copy(alpha = 0.92f)),
                 ),
         ) {
-            val shown = apps.take(4)
+            // Like iOS: rows of three once there are more than four, filled from the top left.
+            val shown = apps.take(if (ios && apps.size > 4) 9 else 4)
             // (x, y, scale) as fractions of the folder size.
             val slots: List<Triple<Float, Float, Float>> = when (shown.size) {
                 0 -> emptyList()
+                in 1..9 if ios -> {
+                    val across = if (shown.size > 4) 3 else 2
+                    val edge = 0.115f
+                    val gap = if (across == 3) 0.045f else 0.05f
+                    val each = (1f - 2 * edge - gap * (across - 1)) / across
+                    List(shown.size) { i -> Triple(edge + (each + gap) * (i % across), edge + (each + gap) * (i / across), each) }
+                }
                 1 -> listOf(Triple(0.19f, 0.19f, 0.62f))
                 2 -> listOf(Triple(0.1f, 0.1f, 0.46f), Triple(0.44f, 0.44f, 0.46f))
                 3 -> listOf(Triple(0.08f, 0.1f, 0.42f), Triple(0.5f, 0.1f, 0.42f), Triple(0.29f, 0.5f, 0.42f))
                 else -> listOf(Triple(0.09f, 0.09f, 0.4f), Triple(0.51f, 0.09f, 0.4f), Triple(0.09f, 0.51f, 0.4f), Triple(0.51f, 0.51f, 0.4f))
             }
             shown.zip(slots).forEach { (app, slot) ->
-                AppIcon(app.entry, size * slot.third, themed, Modifier.offset(size * slot.first, size * slot.second))
+                AppIcon(app.entry, tile * slot.third, themed, Modifier.offset(tile * slot.first, tile * slot.second))
             }
         }
         NotificationBadge(count, size, Modifier.align(Alignment.TopEnd).offset(x = 3.dp, y = (-3).dp))
