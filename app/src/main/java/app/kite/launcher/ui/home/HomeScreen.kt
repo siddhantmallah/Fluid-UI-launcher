@@ -91,7 +91,12 @@ fun HomeScrim(darkText: Boolean, alpha: () -> Float, modifier: Modifier = Modifi
     Box(
         modifier
             .fillMaxSize()
-            .graphicsLayer { this.alpha = alpha() }
+            .graphicsLayer {
+                this.alpha = alpha()
+                // One rectangle: fade it directly. Left to the default, every frame of a drawer or search swipe went
+                // through a full-screen offscreen buffer, and allocating that buffer dropped the first frame.
+                compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
+            }
             .background(
                 Brush.verticalGradient(
                     0f to Color.Black.copy(alpha = 0.2f),
@@ -101,6 +106,17 @@ fun HomeScrim(darkText: Boolean, alpha: () -> Float, modifier: Modifier = Modifi
                 ),
             ),
     )
+}
+
+/** Under Quiet mode's text: the wallpaper's own deep (or pale) shade, a little stronger at the top and bottom where most words are. */
+@Composable
+fun QuietScrim(ink: app.kite.launcher.data.QuietInk, alpha: () -> Float) {
+    val strong = ink.veil.copy(alpha = (ink.veilAlpha + 0.10f).coerceAtMost(0.86f))
+    val brush = remember(ink) { Brush.verticalGradient(0f to strong, 0.5f to ink.veil.copy(alpha = ink.veilAlpha), 1f to strong) }
+    androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
+        val a = alpha()
+        if (a > 0f) drawRect(brush, alpha = a)
+    }
 }
 
 @Composable
@@ -127,7 +143,7 @@ fun HomeScreen(
             val bookFold = window.bookFold
             val density = LocalDensity.current
             if (settings.quietMode) {
-                QuietHome(workspace, dock, actions, shadow)
+                QuietHome(workspace, dock, settings, actions)
             } else if (tabletop != null) {
                 // Half-folded like a laptop: the grid stays on the upper half, dock and search bar on the lower half.
                 val statusTop = androidx.compose.foundation.layout.WindowInsets.statusBars.getTop(density)
@@ -595,26 +611,42 @@ fun Modifier.homeGestures(
             val tracker = VelocityTracker()
             var direction = 0
             var travelled = 0f
+            var began = 0L
+            var last = 0L
             detectVerticalDragGestures(
                 onDragStart = {
                     tracker.resetTracking()
                     direction = 0
                     travelled = 0f
+                    began = 0L
                 },
                 onDragEnd = {
-                    val velocity = tracker.calculateVelocity().y
+                    var velocity = tracker.calculateVelocity().y
+                    // A quick flick while a frame is late leaves too few samples to measure, and the speed comes out as
+                    // nothing. Then the whole swipe's own speed counts, or the drawer would fall shut again.
+                    val took = last - began
+                    if (kotlin.math.abs(velocity) < drawer.flingThreshold && took in 1..400 && kotlin.math.abs(travelled) > 48.dp.toPx()) velocity = travelled * 1000f / took
                     when (direction) {
-                        1 -> drawer.settle(velocity)
-                        -1 -> if (travelled > 56.dp.toPx() || velocity > 1200f) swipeDown()
+                        1 -> drawer.settle(velocity, openFrom = 0.33f)
+                        -1 -> if (velocity > 1200f) swipeDown()
                     }
                 },
                 onDragCancel = { if (direction == 1) drawer.settle(0f) },
             ) { change, dy ->
                 change.consume()
+                if (began == 0L) began = change.previousUptimeMillis
+                last = change.uptimeMillis
                 travelled += dy
+                // Touches that arrived between two frames are folded into one event; they all count for the speed.
+                change.historical.forEach { tracker.addPosition(it.uptimeMillis, Offset(0f, travelled - (change.position.y - it.position.y))) }
                 tracker.addPosition(change.uptimeMillis, Offset(0f, travelled))
                 if (direction == 0) direction = if (dy < 0f) 1 else -1
                 if (direction == 1) drawer.dragBy(dy)
+                // As soon as the swipe is clear, not when the finger lifts: waiting for that felt like a delay.
+                if (direction == -1 && travelled > 40.dp.toPx()) {
+                    direction = SWIPE_DONE
+                    swipeDown()
+                }
             }
         }
         .pointerInput(doubleTapEnabled) {
@@ -628,6 +660,9 @@ fun Modifier.homeGestures(
             )
         }
 }
+
+/** This swipe has already done its job; the rest of it is ignored. */
+private const val SWIPE_DONE = 2
 
 /** Page dots: the current page stretches into a pill and slides with your finger. */
 @Composable
@@ -672,18 +707,19 @@ private fun GooeyDots(pager: PagerState, color: Color) {
     val density = LocalDensity.current
     val dot = with(density) { 6.dp.toPx() }
     val gap = with(density) { 16.dp.toPx() }
-    // Goo needs opaque shapes and a blur smaller than the dots; translucency goes on the whole layer.
-    val blur = with(density) { 2.5.dp.toPx() }
+    // One outline around the dots and the drop. This used to be real goo (blur, then sharpen), but at this size the
+    // necks barely showed, and it ran a screen-wide blur on every frame of every page swipe.
+    val blob = remember { androidx.compose.ui.graphics.Path() }
     androidx.compose.foundation.Canvas(
         Modifier
             .fillMaxWidth()
-            .height(18.dp)
-            .graphicsLayer { renderEffect = app.kite.launcher.ui.fluid.gooEffect(blur, 0.85f) },
+            .height(18.dp),
     ) {
+        blob.rewind()
         val total = gap * (count - 1)
         val startX = size.width / 2 - total / 2
         val cy = size.height / 2
-        for (i in 0 until count) drawCircle(color.copy(alpha = 1f), radius = dot / 2, center = androidx.compose.ui.geometry.Offset(startX + gap * i, cy))
+        for (i in 0 until count) blob.addOval(androidx.compose.ui.geometry.Rect(androidx.compose.ui.geometry.Offset(startX + gap * i, cy), dot / 2))
         val position = (pager.currentPage + pager.currentPageOffsetFraction).coerceIn(0f, (count - 1).toFloat())
         val frac = position - kotlin.math.floor(position)
         // The drop stretches mid-swipe (a pill) and rounds up when it lands.
@@ -691,12 +727,10 @@ private fun GooeyDots(pager: PagerState, color: Color) {
         val cx = startX + gap * position + app.kite.launcher.ui.fluid.FluidSensors.tilt.x * dot * 0.8f
         val w = dot * 1.5f * stretch
         val h = dot * 1.5f / kotlin.math.sqrt(stretch)
-        drawRoundRect(
-            color.copy(alpha = 1f),
-            topLeft = androidx.compose.ui.geometry.Offset(cx - w / 2, cy - h / 2),
-            size = androidx.compose.ui.geometry.Size(w, h),
-            cornerRadius = androidx.compose.ui.geometry.CornerRadius(h / 2),
+        blob.addRoundRect(
+            androidx.compose.ui.geometry.RoundRect(cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2, androidx.compose.ui.geometry.CornerRadius(h / 2)),
         )
+        drawPath(blob, color.copy(alpha = 0.85f))
     }
 }
 

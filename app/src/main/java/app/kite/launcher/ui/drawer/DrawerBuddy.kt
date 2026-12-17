@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
@@ -62,7 +63,6 @@ import app.kite.launcher.ui.mascot.anime.rememberBuddyMotion
 import app.kite.launcher.ui.mascot.anime.rememberDrawerBuddy
 import app.kite.launcher.ui.mascot.gooNeck
 import kotlin.math.atan2
-import kotlin.math.floor
 import kotlin.math.sign
 import kotlinx.coroutines.delay
 import kotlin.math.PI
@@ -143,8 +143,10 @@ fun DrawerBuddy(controller: DrawerController, modifier: Modifier = Modifier) {
     val resumed by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
     val active = resumed.isAtLeast(Lifecycle.State.RESUMED)
     val statusTop = WindowInsets.statusBars.getTop(density)
-    val sim = remember { BuddySim() }
+    val feel = remember { BuddyFeel(view.context) }
+    val sim = remember { BuddySim(feel, density.density) }
     sim.buddy = buddy
+    DisposableEffect(feel) { onDispose { feel.release() } }
     val clock = remember { mutableFloatStateOf(0f) }
     var origin by remember { mutableStateOf(Offset.Zero) }
     var width by remember { mutableFloatStateOf(0f) }
@@ -199,6 +201,7 @@ fun DrawerBuddy(controller: DrawerController, modifier: Modifier = Modifier) {
                         val down = awaitFirstDown()
                         if (sim.bodyScale < 0.6f) return@awaitEachGesture
                         down.consume()
+                        feel.warm()
                         var dragging = false
                         var longFired = false
                         val startPos = down.position
@@ -234,7 +237,6 @@ fun DrawerBuddy(controller: DrawerController, modifier: Modifier = Modifier) {
                                 }
                             }
                         }
-                        if (dragging) view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                         sim.release(clock.floatValue)
                     }
                 },
@@ -270,7 +272,7 @@ private val TetsuTricks = arrayOf(Trick.PullUps, Trick.Flex, Trick.Wave, Trick.L
  * arms (a spring on the hang length), fed by the drawer's scrolling, the finger and the buddy's own tricks.
  * Plain fields; one instance per drawer; nothing allocates per frame.
  */
-private class BuddySim {
+private class BuddySim(private val feel: BuddyFeel, density: Float) {
     var buddy = Buddy.Mika
     private val painter = ChibiPainter()
     private val life = ChibiLife(seed = 23L)
@@ -290,7 +292,8 @@ private class BuddySim {
     private var hangV = 0f
     private var lastT = -1f
     private var scrollV = 0f
-    private var lastLoop = 0
+    /** The angle the current swing is measured from; moves on by a full turn each time they go over the top. */
+    private var lapFrom = 0f
     private var dizzyUntil = -1f
 
     // Opening / closing
@@ -314,6 +317,11 @@ private class BuddySim {
     private var dragX = 0f
     private var dragY = 0f
     private var releasedAt = -10f
+    private val circles = CircleCounter(7f * density)
+    private var circled = false // the finger has just gone round once
+    private var notch = 0
+    private var lapAt = -10f
+    private var laps = 0 // circles without a pause
 
     /** Body centre and size, for the touch target. */
     var bodyX = -1000f
@@ -329,6 +337,7 @@ private class BuddySim {
 
     private val restHang = 1.5f
     private val up = Offset(0f, -1f)
+    private val TAU = (2.0 * PI).toFloat()
 
     fun tap(t: Float) {
         tapCount = if (t - tapAt < 2.5f) tapCount + 1 else 1
@@ -348,7 +357,12 @@ private class BuddySim {
     }
 
     fun dragTo(x: Float, y: Float, t: Float) {
+        if (!dragging) {
+            circles.reset()
+            notch = stretchNotch()
+        }
         dragging = true
+        if (circles.move(x, y)) circled = true
         dragX = x
         dragY = y
         lastActivity = t
@@ -356,8 +370,27 @@ private class BuddySim {
     }
 
     fun release(t: Float) {
-        if (dragging) releasedAt = t
+        if (dragging) {
+            releasedAt = t
+            val s = stretched()
+            if (s > 0.06f) feel.snap(s, buddy)
+            lapFrom = (angle / TAU).roundToInt() * TAU
+        }
         dragging = false
+    }
+
+    /** How far the arms are pulled past where they hang by themselves, 0..1. */
+    private fun stretched(): Float = ((hang - restHang) / 3.2f).coerceIn(0f, 1f)
+
+    private fun stretchNotch(): Int = (stretched() * 10f).toInt()
+
+    private fun lap(t: Float, byHand: Boolean) {
+        laps = if (t - lapAt < 2.5f) laps + 1 else 1
+        lapAt = t
+        dizzyUntil = t + 2.2f
+        sparkleAt = t
+        // Their own loops and the ones from scrolling stay quiet; only what you do to them by hand makes noise.
+        if (byHand) feel.circle(laps, buddy)
     }
 
     fun frame(scope: DrawScope, t: Float, progress: Float, lens: BuddyLens, statusTop: Float, dp: Float, animate: Boolean, origin: Offset) = with(scope) {
@@ -389,7 +422,7 @@ private class BuddySim {
             hangV = 0f
             angle = 0f
             spin = 0f
-            lastLoop = 0
+            lapFrom = 0f
             lastActivity = t
             nextTrick = t + 6f
             trick = null
@@ -464,6 +497,15 @@ private class BuddySim {
                 }
                 angle += step
                 hang = newHang
+                val at = stretchNotch()
+                if (at != notch) {
+                    feel.stretch(stretched(), at > notch, buddy)
+                    notch = at
+                }
+                if (circled) {
+                    circled = false
+                    lap(t, true)
+                }
             } else {
                 var acc = -24f * sin(angle) - 0.9f * spin
                 acc += -scrollV * 0.0055f
@@ -474,17 +516,19 @@ private class BuddySim {
                 }
                 spin += acc * dt
                 angle += spin * dt
-                // Count full turns around the lens: each one makes them dizzy.
-                val turns = floor((angle + PI.toFloat()) / (2f * PI.toFloat())).toInt()
-                if (turns != lastLoop) {
-                    lastLoop = turns
-                    dizzyUntil = t + 2.2f
-                    sparkleAt = t
+                // Going over the top makes them dizzy. A bit past it, so wobbling at the very top counts once.
+                if (abs(angle - lapFrom) > PI.toFloat() * 1.12f) {
+                    lapFrom += TAU * sign(angle - lapFrom)
+                    lap(t, t - releasedAt < 4f)
                 }
                 // Once it's hanging calmly again, fold the angle back into -π..π.
-                if (abs(spin) < 1.5f && abs(angle) > PI.toFloat()) {
-                    angle = wrap(angle)
-                    lastLoop = floor((angle + PI.toFloat()) / (2f * PI.toFloat())).toInt()
+                if (abs(spin) < 1.5f && abs(angle) > PI.toFloat() && abs(angle - lapFrom) < PI.toFloat()) {
+                    angle -= lapFrom
+                    lapFrom = 0f
+                }
+                if (laps >= 3 && t - lapAt > 0.7f && t - releasedAt > 0.45f) {
+                    if (t - releasedAt < 6f) feel.dizzy(buddy)
+                    laps = 0
                 }
                 val la = -110f * (hang - targetHang) - 11f * hangV
                 hangV += la * dt
@@ -589,7 +633,7 @@ private class BuddySim {
                 pose.mouth = if (tetsu) Mouth.Grin else Mouth.Open
                 pose.mark = Mark.Sparkles
             }
-            dragging -> {
+            dragging && !dizzy -> {
                 pose.eyes = if (tetsu) Eyes.Determined else Eyes.Surprised
                 pose.mouth = if (tetsu) Mouth.Grin else Mouth.Wavy
                 pose.mark = Mark.Sweat

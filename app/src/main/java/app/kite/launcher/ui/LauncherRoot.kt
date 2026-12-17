@@ -1,5 +1,6 @@
 package app.kite.launcher.ui
 
+import app.kite.launcher.ui.fluid.blurPx
 import app.kite.launcher.ui.fluid.glassSource
 import app.kite.launcher.ui.fluid.FluidSensors
 import app.kite.launcher.ui.fluid.FluidSensorEffect
@@ -274,6 +275,13 @@ private fun LauncherContent(vm: LauncherViewModel, onAddWidget: (AppWidgetProvid
     var openDockFolder by remember { mutableStateOf<Int?>(null) }
     // How far the open folder (home, dock or drawer group) has grown out of its icon; the blur behind follows it.
     val folderReveal = remember { Animatable(0f) }
+    val floating = remember { app.kite.launcher.ui.fluid.FloatingGlass() }
+    // Dragging an app out of a folder or menu brings the home screen back, and it stays back.
+    val undragged = animateFloatAsState(if (drag.active) 0f else 1f, tween(140), label = "undragged")
+    // How much of what's behind an open folder or menu is gone.
+    val covered = remember {
+        { if (!floating.soft) 0f else maxOf(folderReveal.value, floating.menu.value).coerceIn(0f, 1f) * undragged.value }
+    }
     var addAppsTo by remember { mutableStateOf<Pair<String, Any>?>(null) } // ("folder", HomeItem) or ("group", id)
 
     // ---- Home pages: count follows the layout, plus a spare page to drop onto while dragging ----
@@ -348,7 +356,7 @@ private fun LauncherContent(vm: LauncherViewModel, onAddWidget: (AppWidgetProvid
                 a?.cell == b?.cell && a?.mergeWith?.id == b?.mergeWith?.id && a?.stackWith?.id == b?.stackWith?.id && a?.displaced == b?.displaced
             }
             .collectLatest { h ->
-                if (h != null && h.displaced.isNotEmpty()) kotlinx.coroutines.delay(170)
+                if (h != null && h.displaced.isNotEmpty()) kotlinx.coroutines.delay(110)
                 // Stacking too, so a widget carried across others doesn't flash "Stack" on each one.
                 if (h?.stackWith != null) kotlinx.coroutines.delay(150)
                 // Merging needs a brief hover too, so sweeping across icons doesn't flash folder previews.
@@ -383,7 +391,7 @@ private fun LauncherContent(vm: LauncherViewModel, onAddWidget: (AppWidgetProvid
                 val target = pager.currentPage + side
                 if (target in 0 until pager.pageCount) {
                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    pager.animateScrollToPage(target, animationSpec = tween(360, easing = androidx.compose.animation.core.FastOutSlowInEasing))
+                    pager.animateScrollToPage(target, animationSpec = tween(240, easing = androidx.compose.animation.core.FastOutSlowInEasing))
                 }
                 // animateScrollToPage returns once the page has landed; the next flip needs another full dwell.
                 since = System.currentTimeMillis() + 250
@@ -438,8 +446,8 @@ private fun LauncherContent(vm: LauncherViewModel, onAddWidget: (AppWidgetProvid
                 androidx.lifecycle.Lifecycle.Event.ON_RESUME -> if (pending) {
                     pending = false
                     scope.launch {
-                        kotlinx.coroutines.delay(90)
-                        unfurl.animateTo(1f, spring(dampingRatio = 0.78f, stiffness = 120f))
+                        kotlinx.coroutines.delay(30)
+                        unfurl.animateTo(1f, spring(dampingRatio = 0.86f, stiffness = 520f))
                     }
                 }
                 else -> Unit
@@ -453,24 +461,33 @@ private fun LauncherContent(vm: LauncherViewModel, onAddWidget: (AppWidgetProvid
     val blurOk = rememberCrossWindowBlur()
     val searchReveal = remember { Animatable(0f) }
     LaunchedEffect(searchOpen) {
-        if (searchOpen) searchReveal.animateTo(1f, spring(dampingRatio = 0.8f, stiffness = 170f))
-        else searchReveal.animateTo(0f, tween(220))
+        if (searchOpen) searchReveal.animateTo(1f, spring(dampingRatio = 0.88f, stiffness = 420f))
+        else searchReveal.animateTo(0f, tween(160))
     }
+    // Quiet mode is all text, so the picture behind it goes soft and dim: thin words were lost on a busy wallpaper.
+    val quietCalm = androidx.compose.animation.core.animateFloatAsState(
+        if (settings.quietMode) 1f else 0f, androidx.compose.animation.core.tween(400), label = "quietCalm",
+    )
+    // Dark labels only in light mode: in dark mode the wallpaper is dimmed and labels stay white.
+    val lightTheme = !app.kite.launcher.ui.theme.isDarkTheme(settings) && !androidx.compose.foundation.isSystemInDarkTheme()
+    val darkText = rememberWallpaperPrefersDarkText() && lightTheme
+    val quietInk = app.kite.launcher.ui.home.rememberQuietInk(settings.quietMode, darkText, lightTheme)
     val maxBlur = with(density) { 48.dp.toPx() }
     // The home screen's alpha is 0 here (see its graphicsLayer below), so its live widgets may rest.
     val homeHidden = remember { { drawer.progress >= 1f || searchReveal.value >= 1f } }
+    val homeAtRest = remember { { drawer.progress == 0f && searchReveal.value == 0f && unfurl.value == 1f } }
     val drawsOwnWallpaper = ownWallpaper != null
-    LaunchedEffect(fluid, blurOk, drawsOwnWallpaper) {
+    LaunchedEffect(fluid || settings.quietMode, blurOk, drawsOwnWallpaper) {
         val w = activity?.window ?: return@LaunchedEffect
         if (Build.VERSION.SDK_INT < 31) return@LaunchedEffect
         // Kite blurs its own wallpaper layer, so the (costlier) window blur is only for the system wallpaper.
-        if (!fluid || !blurOk || drawsOwnWallpaper) {
+        if (!(fluid || settings.quietMode) || !blurOk || drawsOwnWallpaper) {
             runCatching { w.setBackgroundBlurRadius(0) }
             return@LaunchedEffect
         }
         snapshotFlow {
-            val overlay = if (drag.active) 0f else maxOf(if (menu != null) 0.55f else 0f, 0.55f * folderReveal.value.coerceIn(0f, 1f))
-            val amount = maxOf(drawer.progress, searchReveal.value.coerceIn(0f, 1f), overlay)
+            val overlay = 0.85f * maxOf(folderReveal.value, floating.menu.value).coerceIn(0f, 1f) * undragged.value
+            val amount = maxOf(maxOf(drawer.progress, searchReveal.value.coerceIn(0f, 1f), overlay), 0.5f * quietCalm.value)
             ((amount * maxBlur) / 4f).roundToInt() * 4
         }.distinctUntilChanged().collect { radius -> runCatching { w.setBackgroundBlurRadius(radius) } }
     }
@@ -483,6 +500,10 @@ private fun LauncherContent(vm: LauncherViewModel, onAddWidget: (AppWidgetProvid
         else -> 0.97f
     }
 
+    floating.soft = fluid && (blurOk || drawsOwnWallpaper) && Build.VERSION.SDK_INT >= 31
+    // A menu that went away without its animation (a drag began, Home was pressed): the home screen eases back.
+    LaunchedEffect(menu == null && !homeMenu) { if (menu == null && !homeMenu) floating.menu.animateTo(0f, tween(140)) }
+
     // Pixel keeps the home screen in portrait unless you allow rotation (big screens always rotate).
     val smallestWidth = LocalConfiguration.current.smallestScreenWidthDp
     LaunchedEffect(settings.allowRotation, smallestWidth) {
@@ -492,13 +513,13 @@ private fun LauncherContent(vm: LauncherViewModel, onAddWidget: (AppWidgetProvid
             ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         }
     }
-    // Dark labels only in light mode: in dark mode the wallpaper is dimmed and labels stay white.
-    val darkText = rememberWallpaperPrefersDarkText() &&
-        !app.kite.launcher.ui.theme.isDarkTheme(settings) && !androidx.compose.foundation.isSystemInDarkTheme()
     val lensIntent = remember { SystemActions.lensIntent(context) }
 
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     LaunchedEffect(vm) {
         vm.homeEvents.collect { animate ->
+            keyboard?.hide()
+            WallpaperPickerHost.open.value = false
             searchOpen = false
             menu = null
             homeMenu = false
@@ -535,7 +556,7 @@ private fun LauncherContent(vm: LauncherViewModel, onAddWidget: (AppWidgetProvid
 
     // System bar icons: match the wallpaper on home, the theme on panels.
     val panelIsLight = MaterialTheme.colorScheme.surface.luminance() > 0.5f
-    val lightBars = BarOverride.light.value ?: if (searchOpen || drawerMostlyOpen) panelIsLight else darkText
+    val lightBars = BarOverride.light.value ?: if (searchOpen || drawerMostlyOpen) panelIsLight else if (settings.quietMode) !quietInk.light else darkText
     val window = activity?.window
     if (window != null) {
         SideEffect {
@@ -731,21 +752,62 @@ private fun LauncherContent(vm: LauncherViewModel, onAddWidget: (AppWidgetProvid
         onDispose { if (watch) runCatching { wm.removeOnColorsChangedListener(listener) } }
     }
     val wallReady = app.kite.launcher.ui.fluid.lensSupported && !settings.linuxMode && (ownWallpaper != null || systemWall != null)
-    val wallBackdrop = remember(wallReady) { if (wallReady) app.kite.launcher.ui.fluid.GlassBackdrop(listOf(wallLayer)) else null }
+    // How our own wallpaper moves, read at draw time by the wallpaper and by the glass over it.
+    val pagesNow by androidx.compose.runtime.rememberUpdatedState(homePages)
+    val fluidNow by androidx.compose.runtime.rememberUpdatedState(fluid)
+    val tiltNow by androidx.compose.runtime.rememberUpdatedState(fluid && settings.motionSensors)
+    val wallPan = remember { { if (pagesNow <= 1) 0.5f else (pager.currentPage + pager.currentPageOffsetFraction) / (pagesNow - 1) } }
+    val wallZoom = remember {
+        {
+            1f + 0.07f * maxOf(drawer.progress, searchReveal.value.coerceIn(0f, 1f)) +
+                0.12f * (1f - unfurl.value).coerceAtLeast(0f)
+        }
+    }
+    val wallTilt = remember { { if (tiltNow) FluidSensors.tilt else Offset.Zero } }
+    val wallBlur = remember {
+        {
+            val overlay = 0.9f * maxOf(folderReveal.value, floating.menu.value).coerceIn(0f, 1f) * undragged.value
+            val calm = 0.9f * quietCalm.value
+            if (!fluidNow) calm else maxOf(maxOf(drawer.progress, calm), searchReveal.value.coerceIn(0f, 1f), overlay)
+        }
+    }
+    // Glass over our own wallpaper bends a copy blurred once, here, instead of blurring it again every frame.
+    var rootSize by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
+    val glassBlur = app.kite.launcher.ui.fluid.LocalGlass.current.blurPx(density)
+    val wallGlass by androidx.compose.runtime.produceState<app.kite.launcher.ui.fluid.WallpaperGlass?>(null, ownWallpaper, rootSize, glassBlur, wallReady) {
+        val own = ownWallpaper
+        // Moving the clarity slider changes the blur many times a second: keep the last copy until it settles.
+        if (value != null) kotlinx.coroutines.delay(150)
+        value = if (own == null || !wallReady || rootSize.width == 0) null
+        else app.kite.launcher.ui.fluid.frostWallpaper(own.sharp, rootSize, glassBlur)?.let {
+            app.kite.launcher.ui.fluid.WallpaperGlass(it, own.soft, rootSize, wallPan, wallZoom, wallTilt, wallBlur)
+        }
+    }
+    val wallBackdrop = remember(wallReady, wallGlass) {
+        if (wallReady) app.kite.launcher.ui.fluid.GlassBackdrop(listOf(wallLayer), wallpaper = wallGlass) else null
+    }
     // Over the home screen, floating glass (menus, folders) also bends the icons and widgets under it.
     val overlayBackdrop = remember(wallReady) {
         if (!wallReady) null else app.kite.launcher.ui.fluid.GlassBackdrop(listOf(wallLayer), listOf(homeLayer)) { drawer.progress == 0f }
     }
-    CompositionLocalProvider(app.kite.launcher.ui.fluid.LocalGlassBackdrop provides overlayBackdrop) {
+    CompositionLocalProvider(app.kite.launcher.ui.fluid.LocalGlassBackdrop provides overlayBackdrop, app.kite.launcher.ui.fluid.LocalFloatingGlass provides floating) {
     Box(
         Modifier
             .fillMaxSize()
             .peakRefreshRate()
-            .onSizeChanged { drawer.heightPx = it.height.toFloat() },
+            .onSizeChanged {
+                drawer.heightPx = it.height.toFloat()
+                rootSize = it
+            },
     ) {
         if (settings.linuxMode) {
             app.kite.launcher.ui.linux.LinuxHome(
                 apps = apps.filterNot { it.hidden },
+                dockApps = remember(dock) { dock.mapNotNull { s -> s.app?.takeIf { !s.suggested && !it.hidden } } },
+                homeEvents = vm.homeEvents,
+                homeApps = remember(workspace) {
+                    workspace.filter { it.app?.hidden == false }.sortedWith(compareBy({ it.item.page }, { it.item.y }, { it.item.x })).mapNotNull { it.app }
+                },
                 onLaunch = { app, bounds -> launchApp(app, bounds) },
                 onExit = { vm.putSetting(app.kite.launcher.data.Keys.linuxMode, false) },
                 onOpenSettings = { SystemActions.start(context, android.content.Intent(context, app.kite.launcher.ui.settings.SettingsActivity::class.java)) },
@@ -755,26 +817,22 @@ private fun LauncherContent(vm: LauncherViewModel, onAddWidget: (AppWidgetProvid
         ownWallpaper?.let { image ->
             KiteWallpaper(
                 image = image,
-                pan = {
-                    if (homePages <= 1) 0.5f
-                    else (pager.currentPage + pager.currentPageOffsetFraction) / (homePages - 1)
-                },
-                zoom = {
-                    1f + 0.07f * maxOf(drawer.progress, searchReveal.value.coerceIn(0f, 1f)) +
-                        0.12f * (1f - unfurl.value).coerceAtLeast(0f)
-                },
-                tilt = { if (fluid && settings.motionSensors) FluidSensors.tilt else Offset.Zero },
-                blur = {
-                    val overlay = if (drag.active) 0f else maxOf(if (menu != null) 0.6f else 0f, 0.6f * folderReveal.value.coerceIn(0f, 1f))
-                    if (!fluid) 0f else maxOf(drawer.progress, searchReveal.value.coerceIn(0f, 1f), overlay)
-                },
+                pan = wallPan,
+                zoom = wallZoom,
+                tilt = wallTilt,
+                blur = wallBlur,
                 modifier = Modifier.glassSource(if (wallReady) wallLayer else null),
             )
         } ?: systemWall?.takeIf { wallReady }?.let { app.kite.launcher.ui.fluid.SystemWallpaperSource(wallLayer, it) }
         // Fades with the home screen, but never shrinks or slides with it.
-        app.kite.launcher.ui.home.HomeScrim(darkText, alpha = { (1f - drawer.progress) * (1f - searchReveal.value.coerceIn(0f, 1f)) })
+        app.kite.launcher.ui.home.HomeScrim(if (settings.quietMode) !quietInk.light else darkText, alpha = { (1f - drawer.progress) * (1f - searchReveal.value.coerceIn(0f, 1f)) })
+        app.kite.launcher.ui.home.QuietScrim(
+            quietInk, alpha = { quietCalm.value * (1f - drawer.progress) * (1f - searchReveal.value.coerceIn(0f, 1f)) },
+        )
         CompositionLocalProvider(
             LocalUnfurl provides unfurlValue,
+            app.kite.launcher.ui.home.LocalQuietInk provides quietInk,
+            app.kite.launcher.ui.fluid.LocalHomeAtRest provides homeAtRest,
             app.kite.launcher.ui.fluid.LocalGlassBackdrop provides wallBackdrop,
             app.kite.launcher.ui.fluid.LocalHomeHidden provides homeHidden,
         ) {
@@ -796,12 +854,10 @@ private fun LauncherContent(vm: LauncherViewModel, onAddWidget: (AppWidgetProvid
                     compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
                     // Fade the home screen away under the drawer and under the search glass.
                     val s = searchReveal.value.coerceIn(0f, 1f)
-                    alpha = (1f - p) * (1f - s)
-                    val scale = 1f - 0.06f * maxOf(p, s)
-                    scaleX = scale
-                    scaleY = scale
-                    // Dock and search bar rise back in with the unfurl.
-                    translationY = (1f - unfurl.value) * 36.dp.toPx()
+                    alpha = (1f - p) * (1f - s) * (1f - covered())
+                    // It drifts the way the finger goes instead of shrinking: at a new size every frame, the clock and
+                    // every label had to be re-rasterised every frame. Dock and search bar rise back in with the unfurl.
+                    translationY = (1f - unfurl.value) * 36.dp.toPx() + (s * 0.02f - p * 0.035f) * size.height
                 }
                 .homeGestures(
                     drawer = drawer,
@@ -829,7 +885,7 @@ private fun LauncherContent(vm: LauncherViewModel, onAddWidget: (AppWidgetProvid
         if (settings.chargingGlow) {
             app.kite.launcher.ui.home.ChargingGlow(
                 Modifier.graphicsLayer {
-                    alpha = (1f - drawer.progress) * (1f - searchReveal.value.coerceIn(0f, 1f))
+                    alpha = (1f - drawer.progress) * (1f - searchReveal.value.coerceIn(0f, 1f)) * (1f - covered())
                     compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
                 },
             )
@@ -863,6 +919,7 @@ private fun LauncherContent(vm: LauncherViewModel, onAddWidget: (AppWidgetProvid
                 openGroupId = group.id
             },
             panelAlpha = panelAlpha,
+            covered = covered,
             onAppDragStart = { app, root, size ->
                 // Quiet mode hides the home grid, so there's nowhere to drop an app.
                 if (!settings.quietMode) actions.beginDrag(DragPayload.FromDrawer(app), root, Offset(size.width / 2, size.height / 2), size)
@@ -871,7 +928,8 @@ private fun LauncherContent(vm: LauncherViewModel, onAddWidget: (AppWidgetProvid
             onAppDragEnd = actions::endDrag,
             modifier = Modifier.graphicsLayer {
                 val p = drawer.progress
-                translationY = (1f - p) * size.height
+                // Whole pixels, so the liquid edge and the panel under it (drawn separately) meet without a seam.
+                translationY = kotlin.math.round((1f - p) * size.height)
                 alpha = if (p == 0f) 0f else 1f
             },
         )
@@ -884,6 +942,12 @@ private fun LauncherContent(vm: LauncherViewModel, onAddWidget: (AppWidgetProvid
                 val panelColor = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = panelAlpha)
                 val drop = rememberCameraDrop()
                 val full = searchReveal.value >= 0.995f
+                // The page is built a frame after the drop sets off: it can't be seen until the drop is most of the way
+                // there, and building it in the first frame made the drop start with a stall.
+                val pageIn by androidx.compose.runtime.produceState(false) {
+                    repeat(2) { androidx.compose.runtime.withFrameNanos { } }
+                    value = true
+                }
                 // The colour wash is a full-screen rectangle: ease it in once the drop has filled the screen
                 // instead of snapping it on (it showed up as a box at the top right).
                 val wash by androidx.compose.animation.core.animateFloatAsState(if (full) 1f else 0f, tween(if (full) 420 else 0), label = "searchWash")
@@ -897,13 +961,13 @@ private fun LauncherContent(vm: LauncherViewModel, onAddWidget: (AppWidgetProvid
                         // Only once the drop is nearly full width: earlier, the search bar and icons showed outside
                         // the drop as a hard-edged block.
                         val p = ((searchReveal.value - 0.7f) / 0.27f).coerceIn(0f, 1f)
-                        alpha = p
+                        alpha = p * (1f - covered())
                         // A full-screen fade through an offscreen buffer cost a frame or two as search opened.
                         compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
                         translationY = (1f - p) * -24.dp.toPx()
                     },
                 ) {
-                    SearchScreen(
+                    if (pageIn) SearchScreen(
                         vm = vm,
                         settings = settings,
                         onClose = { searchOpen = false },
@@ -1129,7 +1193,7 @@ private fun LauncherContent(vm: LauncherViewModel, onAddWidget: (AppWidgetProvid
     }
     if (a11yPrompt) app.kite.launcher.ui.settings.AccessibilityDisclosure(onDismiss = { a11yPrompt = false })
     val canUndoTidy by vm.canUndoTidy.collectAsStateWithLifecycle()
-    if (homeMenu) {
+    if (homeMenu) CompositionLocalProvider(app.kite.launcher.ui.fluid.LocalFloatingGlass provides floating) {
         HomeMenuSheet(
             onWallpapers = { WallpaperPickerHost.open.value = true },
             onLinux = {
@@ -1141,6 +1205,7 @@ private fun LauncherContent(vm: LauncherViewModel, onAddWidget: (AppWidgetProvid
                 vm.putSetting(app.kite.launcher.data.Keys.quietMode, !settings.quietMode)
                 SystemActions.toast(context, if (settings.quietMode) "Quiet mode off" else "Quiet mode on · long-press home to leave")
             },
+            onQuietClock = { app.kite.launcher.ui.home.QuietClockPicker.open.value = true },
             onWidgets = { widgetPicker = true },
             onDismiss = { homeMenu = false },
             onTidy = { vm.tidyUp() },
@@ -1264,8 +1329,8 @@ private fun DragGhost(drag: DragState, settings: Settings, geometry: HomeGeometr
     val iconPx = drag.ghostSize.width
     val screenW = LocalView.current.width.toFloat()
 
-    // Weight: trail the finger slightly.
-    val follow by animateOffsetAsState(drag.position, spring(dampingRatio = 0.82f, stiffness = 1500f), label = "follow")
+    // Weight: trail the finger, but only just (about 18 ms): any more feels like lag.
+    val follow by animateOffsetAsState(drag.position, spring(dampingRatio = 0.85f, stiffness = 8000f), label = "follow")
     // Speed → tilt, measured every frame so it eases back when the finger stops.
     var tilt by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(dragging) {
@@ -1336,7 +1401,7 @@ private fun DragGhost(drag: DragState, settings: Settings, geometry: HomeGeometr
                     burst.animateTo(1f, androidx.compose.animation.core.tween(800, easing = androidx.compose.animation.core.LinearEasing))
                 }
             }
-            release.animateTo(1f, spring(dampingRatio = 0.68f, stiffness = 360f))
+            release.animateTo(1f, spring(dampingRatio = 0.78f, stiffness = 650f))
         }
         if (drag.settle?.id == s.id) drag.settle = null
     }
@@ -1354,7 +1419,9 @@ private fun DragGhost(drag: DragState, settings: Settings, geometry: HomeGeometr
         val r = iconPx * 0.6f * (1f + 0.16f * pull)
         if (fluid && gooSupported && Build.VERSION.SDK_INT >= 31) {
             val blur = with(density) { 12.dp.toPx() }
-            Canvas(Modifier.fillMaxSize().graphicsLayer { renderEffect = gooEffect(blur); alpha = pull.coerceIn(0f, 1f) }) {
+            // Around the folder only: the blur covers its whole canvas, and full screen it ran past the frame budget.
+            val near = Rect(anchor, iconPx * 2.2f)
+            app.kite.launcher.ui.fluid.BoundedCanvas(near, layer = { renderEffect = gooEffect(blur); alpha = pull.coerceIn(0f, 1f) }) {
                 drawCircle(blobColor, radius = r, center = anchor)
                 drawCircle(blobColor, radius = iconPx * 0.46f * scale, center = center)
             }

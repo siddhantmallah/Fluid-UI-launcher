@@ -11,11 +11,13 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -114,6 +116,8 @@ fun WidgetStack(item: HomeItem, editing: Boolean, content: @Composable (StackChi
                     clip = true
                     shape = mask
                 },
+            // A short swipe is enough: the default wants half the widget's height, which felt stuck.
+            flingBehavior = PagerDefaults.flingBehavior(pager, snapAnimationSpec = spring(stiffness = 600f), snapPositionalThreshold = 0.18f),
             // The neighbours stay composed, so a flip doesn't stall on its first frame attaching the next widget.
             beyondViewportPageCount = 1,
         ) { page ->
@@ -129,7 +133,8 @@ fun WidgetStack(item: HomeItem, editing: Boolean, content: @Composable (StackChi
                         alpha = 1f - 0.55f * off
                     },
             ) {
-                children.getOrNull(page)?.let { content(it) }
+                // Keyed by the widget, not the page: taking one out (or moving it) otherwise left its old picture here.
+                children.getOrNull(page)?.let { key(it) { content(it) } }
             }
         }
         StackDots({ pager.currentPage + pager.currentPageOffsetFraction }, children.size, { dots.value }, Modifier.align(Alignment.CenterEnd).padding(end = dotsEnd))

@@ -24,7 +24,13 @@ internal class LiquidEdge {
     private val joined = Path()
     private val out = Path()
 
-    /** [p] drawer progress, [sag] how far the sides lag behind the middle (px), [depth] the largest sag. */
+    /**
+     * The edge down to [h], a whole pixel just below the sagging sides; the caller fills everything under it with a
+     * plain rectangle. Only the strip that's actually curved is a path: the GPU can't fill a shape like this
+     * directly, so it's painted on the CPU and uploaded each frame, and as a full-height path that was a 1440 x 3120
+     * upload per frame of every drawer swipe.
+     * [p] drawer progress, [sag] how far the sides lag behind the middle (px), [depth] the largest sag.
+     */
     fun edge(w: Float, h: Float, p: Float, sag: Float, depth: Float): Path {
         val cx = w / 2f
         // Profile: the sides sit at [sag], the crest at 0, joined by a bell curve.

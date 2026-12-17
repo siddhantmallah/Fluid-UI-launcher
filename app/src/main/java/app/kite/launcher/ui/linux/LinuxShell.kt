@@ -575,7 +575,7 @@ object Shell {
             out.text("switching to workspace 3: system monitor", Tone.Dim)
             env.showWorkspace(2)
         },
-        Cmd(listOf("theme", "colors", "style"), "theme [name]", "desktop style (elementary/ubuntu/kali/fluid) or palette", "desktop") {
+        Cmd(listOf("theme", "colors", "style"), "theme [name]", "desktop style (glass/elementary/ubuntu/kali/fluid) or palette", "desktop") {
             val n = args.firstOrNull()?.lowercase()
             val style = n?.let { DesktopStyle.find(it) }
             val pal = n?.let { LinuxPalettes.find(it) }
@@ -603,7 +603,7 @@ object Shell {
                 n == "light" || n == "dark" -> {
                     val id = if (n == "light") env.style.lightPalette else env.style.darkPalette
                     val target = id?.let { LinuxPalettes.find(it) }
-                    if (target == null) out.err("theme: ${env.style.title} has no $n variant (elementary style has both)") else {
+                    if (target == null) out.err("theme: ${env.style.title} has no $n variant (glass and elementary have both)") else {
                         env.setTheme(target)
                         out.line { t("✓ ", Tone.Green, bold = true); t("palette set to ", Tone.Dim); t(target.title, Tone.Accent, bold = true) }
                     }

@@ -105,7 +105,8 @@ fun LiquidAppMenu(
     val app = target.app
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
-    val progress = remember { Animatable(0f) }
+    val floating = LocalFloatingGlass.current
+    val progress = floating.menu
     var closing by remember { mutableStateOf(false) }
 
     val shortcuts by produceState(emptyList<ShortcutInfo>(), app.key) { value = kite.apps.shortcutsFor(app.entry) }
@@ -131,13 +132,13 @@ fun LiquidAppMenu(
         if (rows <= 1) listOf(actions) else actions.chunked((actions.size + rows - 1) / rows)
     }
 
-    LaunchedEffect(Unit) { progress.animateTo(1f, spring(dampingRatio = 0.68f, stiffness = 260f)) }
+    LaunchedEffect(Unit) { progress.snapTo(0f); progress.animateTo(1f, spring(dampingRatio = 0.76f, stiffness = 560f)) }
 
     fun close(then: () -> Unit = {}) {
         if (closing) return
         closing = true
         scope.launch {
-            progress.animateTo(0f, tween(200))
+            progress.animateTo(0f, tween(130))
             onDismiss()
             then()
         }
@@ -145,7 +146,8 @@ fun LiquidAppMenu(
     BackHandler { close() }
 
     val cs = MaterialTheme.colorScheme
-    val glass = cs.surfaceContainerHigh
+    val veil = floating.veil(cs.surface.luminance() < 0.5f, cs.surfaceContainerHigh)
+    val glass = veil.copy(alpha = 1f)
     val onGlass = cs.onSurface
     val darkGlass = glass.luminance() < 0.5f
 
@@ -169,7 +171,8 @@ fun LiquidAppMenu(
         val finalLeft = (anchor.center.x - menuW / 2).coerceIn(margin, screenW - menuW - margin)
         val final = Rect(finalLeft, finalTop, finalLeft + menuW, finalTop + contentH)
         val iconRadius = max(anchor.width, anchor.height) * 0.56f
-        val cornerFinal = with(density) { 30.dp.toPx() }
+        // The goo rounds corners off by about 3 dp more; drawn that much tighter, they meet the 30 dp line of light.
+        val cornerFinal = with(density) { 27.dp.toPx() }
 
         val noRipple = remember { MutableInteractionSource() }
         // Tap anywhere outside to close; a light dim follows the drop.
@@ -180,7 +183,7 @@ fun LiquidAppMenu(
                     alpha = progress.value.coerceIn(0f, 1f)
                     compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha // no full-screen offscreen buffer
                 }
-                .background(Color.Black.copy(alpha = 0.18f))
+                .background(Color.Black.copy(alpha = floating.dim(darkGlass, 0.18f)))
                 .clickable(noRipple, null) { close() },
         )
 
@@ -194,7 +197,7 @@ fun LiquidAppMenu(
             maxOf(anchor.center.x + iconRadius * 1.1f, lerp(anchor.center.x + iconRadius, final.right, 1.15f), final.right) + reach,
             maxOf(anchor.center.y + iconRadius * 1.1f, lerp(anchor.center.y + iconRadius, final.bottom, 1.15f), final.bottom) + reach,
         )
-        BoundedCanvas(gooArea, { renderEffect = gooEffect(gooBlur, if (darkGlass) 0.94f else 0.96f) }) {
+        BoundedCanvas(gooArea, { renderEffect = gooEffect(gooBlur, veil.alpha) }) {
             val p = progress.value
             val e = p.coerceIn(0f, 1.15f)
             val rect = Rect(
@@ -226,16 +229,16 @@ fun LiquidAppMenu(
                 .clip(RoundedCornerShape(30.dp))
                 .clickable(noRipple, null) { },
         ) {
-            // Once the drop has settled into the menu, it turns into real glass: the home screen behind it,
-            // frosted and bent at the rim. The goo underneath keeps doing the pouring.
-            if (LocalGlassBackdrop.current != null && lensSupported) {
-                Box(
-                    Modifier
-                        .matchParentSize()
-                        .graphicsLayer { alpha = ((progress.value - 0.55f) / 0.4f).coerceIn(0f, 1f) }
-                        .liquidGlass(RoundedCornerShape(30.dp), tint = glass, fill = 0.8f, rim = 0.6f, shadow = false),
-                )
-            }
+            // Once the drop has settled into the menu, light catches its edge.
+            Box(
+                Modifier
+                    .matchParentSize()
+                    .graphicsLayer {
+                        alpha = ((progress.value - 0.55f) / 0.4f).coerceIn(0f, 1f)
+                        compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
+                    }
+                    .liquidGlass(RoundedCornerShape(30.dp), fill = 0f, rim = if (darkGlass) 0.6f else 0.9f, lens = false, shadow = false),
+            )
             CompositionLocalProvider(LocalGlassBackdrop provides null) {
             Column(Modifier.padding(MenuPadding)) {
                 var row = 0

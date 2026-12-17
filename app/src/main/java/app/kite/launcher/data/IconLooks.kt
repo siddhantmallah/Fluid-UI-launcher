@@ -28,25 +28,34 @@ import kotlin.math.roundToInt
  */
 enum class IconLook(val label: String, val blurb: String) {
     Original("Original", "Each app's own icon"),
-    IOS("iOS", "Full-bleed tiles with smooth corners"),
+    IOS("iOS", "Layered glass tiles with smooth corners"),
     Raised("3D", "Glossy raised buttons with depth"),
     Pixel("Pixel", "Chunky 8-bit pixel art"),
     Ascii("ASCII", "Drawn with text characters"),
 }
 
-/** Light keeps each icon's own background; Dark puts it on a dark tile; Auto follows the theme. */
-enum class IconTone(val label: String) { Light("Light"), Dark("Dark"), Auto("Match theme") }
+/**
+ * Light keeps each icon's own background; Dark puts its colour on a dark tile; Auto follows the theme; Clear is
+ * see-through glass; Tinted paints every icon in your wallpaper's colour.
+ */
+enum class IconTone(val label: String) { Light("Light"), Dark("Dark"), Auto("Match theme"), Clear("Clear"), Tinted("Tinted") }
 
 object IconLooks {
+    /** Part of the saved icons' names: raise it when the drawing changes, so old pictures aren't shown first. */
+    const val VERSION = 7
+
     private const val DARK_TOP = 0xFF2B2C31.toInt()
     private const val DARK_BOTTOM = 0xFF141518.toInt()
 
-    /** Renders [drawable] in [look]. [dark] puts adaptive icons on a dark tile (iOS 18-style dark icons). */
-    fun render(drawable: Drawable, look: IconLook, shape: IconShape, dark: Boolean, sizePx: Int): Drawable {
+    /** Renders [drawable] in [look]. [tint] is only used by [IconFinish.Tinted]. */
+    fun render(drawable: Drawable, look: IconLook, shape: IconShape, finish: IconFinish, tint: Int, sizePx: Int): Drawable {
+        val dark = finish != IconFinish.Light
         if (look == IconLook.Original && !dark) return IconShapes.shaped(drawable, shape, sizePx)
         val bitmap = when (look) {
-            IconLook.Original -> fill(maskPath(shape, sizePx.toFloat()), tile(drawable, dark, sizePx), sizePx)
-            IconLook.IOS -> ios(drawable, dark, sizePx)
+            IconLook.Original -> GlassIcons.render(drawable, maskPath(shape, sizePx.toFloat()), finish, tint, sizePx, glass = false)
+            IconLook.IOS -> (sizePx * 0.035f).let { inset ->
+                GlassIcons.render(drawable, squircle(sizePx - inset * 2).apply { offset(inset, inset) }, finish, tint, sizePx, glass = true)
+            }
             IconLook.Raised -> raised(drawable, shape, dark, sizePx)
             IconLook.Pixel -> pixel(drawable, shape, dark, sizePx)
             IconLook.Ascii -> ascii(drawable, shape, dark, sizePx)
@@ -80,19 +89,6 @@ object IconLooks {
     }
 
     // ---- styles -------------------------------------------------------------------------------------
-
-    private fun ios(drawable: Drawable, dark: Boolean, sizePx: Int): Bitmap {
-        val inset = sizePx * 0.03f
-        val path = squircle(sizePx - inset * 2).apply { offset(inset, inset) }
-        val out = fill(path, tile(drawable, dark, sizePx), sizePx)
-        // A hairline edge keeps light tiles from melting into light wallpapers.
-        Canvas(out).drawPath(path, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeWidth = sizePx * 0.008f
-            color = if (dark) 0x26FFFFFF else 0x14000000
-        })
-        return out
-    }
 
     private fun raised(drawable: Drawable, shape: IconShape, dark: Boolean, sizePx: Int): Bitmap {
         val out = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
@@ -329,7 +325,7 @@ object IconLooks {
      * The icon's dominant colour: the busiest hue among its saturated pixels (so a gradient or a multi-colour logo
      * still gives one clear colour, not a muddy average). Null for black-and-white icons.
      */
-    private fun dominantHue(px: IntArray): Int? {
+    internal fun dominantHue(px: IntArray): Int? {
         val bins = 12
         val weight = FloatArray(bins)
         val r = FloatArray(bins)
@@ -428,7 +424,7 @@ object IconLooks {
      * The opaque square a legacy icon is drawn as, when it is one (a filled, roughly square block covering most of
      * the bitmap, corners included, with at most a little rounding), else null for ordinary shaped logos.
      */
-    private fun squareBounds(icon: Bitmap, minFill: Float = 0.6f): android.graphics.Rect? {
+    internal fun squareBounds(icon: Bitmap, minFill: Float = 0.6f): android.graphics.Rect? {
         val n = icon.width
         if (n < 8 || icon.height != n) return null
         val px = IntArray(n * n)
@@ -474,19 +470,43 @@ object IconLooks {
             IconShapes.path(shape, size)
         }
 
-    /** iOS's continuous-corner "squircle" (a superellipse). */
+    /**
+     * A tile with continuous corners: straight sides that ease into the curve instead of meeting it at a point. (The
+     * superellipse this used to be bulges along its sides, which is what makes lookalike tiles look inflated.)
+     */
     fun squircle(size: Float): Path = Path().apply {
-        val n = 5.0
-        val c = size / 2
-        val steps = 160
-        for (i in 0..steps) {
-            val t = 2 * Math.PI * i / steps
-            val cos = kotlin.math.cos(t)
-            val sin = kotlin.math.sin(t)
-            val x = c + c * (abs(cos).pow(2 / n) * kotlin.math.sign(cos)).toFloat()
-            val y = c + c * (abs(sin).pow(2 / n) * kotlin.math.sign(sin)).toFloat()
-            if (i == 0) moveTo(x, y) else lineTo(x, y)
+        val r = size * 0.276f
+        // Distances along each side and into the corner, as fractions of the radius.
+        val a = 1.528665f * r
+        val b = 1.088493f * r
+        val c = 0.868407f * r
+        val d = 0.669934f * r
+        val e = 0.065496f * r
+        val f = 0.631494f * r
+        val g = 0.074911f * r
+        val h = 0.372824f * r
+        val k = 0.169060f * r
+        // [at] turns "this far from the corner, along the side we arrive on and the side we leave on" into a point.
+        fun corner(at: (Float, Float) -> Pair<Float, Float>) {
+            fun to(x: Float, y: Float) = at(x, y).let { lineTo(it.first, it.second) }
+            fun curve(x1: Float, y1: Float, x2: Float, y2: Float, x: Float, y: Float) {
+                val p = at(x1, y1)
+                val q = at(x2, y2)
+                val end = at(x, y)
+                cubicTo(p.first, p.second, q.first, q.second, end.first, end.second)
+            }
+            to(a, 0f)
+            curve(b, 0f, c, 0f, d, e)
+            to(f, g)
+            curve(h, k, k, h, g, f)
+            curve(e, d, 0f, c, 0f, b)
+            to(0f, a)
         }
+        moveTo(a, 0f)
+        corner { x, y -> size - x to y }
+        corner { x, y -> size - y to size - x }
+        corner { x, y -> x to size - y }
+        corner { x, y -> y to x }
         close()
     }
 

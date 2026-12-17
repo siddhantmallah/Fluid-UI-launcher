@@ -1,6 +1,6 @@
 # Fluid AI Launcher — Privacy Policy
 
-_Last updated: 4 December 2026_
+_Last updated: 17 December 2026_
 
 Fluid AI Launcher ("the app") is a home screen (launcher) for Android. It is built to work on your phone:
 it has **no accounts, no ads, no analytics and no tracking**, and the developer does not collect,
@@ -15,7 +15,8 @@ sent over the internet.
 |---|---|---|
 | List of installed apps, app usage counts | Show your apps, suggest apps, sort folders | Stays on your phone |
 | Home screen layout, folders, settings | Remember how you arranged things | Stays on your phone (Android backup may include it if you turned backup on) |
-| Notifications (only if you allow notification access) | Notification dots, "Now playing", and Fluid AI's one-line notification summaries | Read on your phone and never stored or sent anywhere |
+| Quiet mode's to-do list | Show the tasks you write down | Stays on your phone and isn't backed up |
+| Notifications (only if you allow notification access) | Notification dots, "Now playing", live updates in At a Glance (directions, timers, missed calls, deliveries), and Fluid AI's one-line notification summaries | Read on your phone and never stored or sent anywhere |
 | App usage statistics (only if you allow Usage access) | Better app suggestions | Stays on your phone |
 | Contacts (only if you turn on contact search) | Show matching contacts in search | Stays on your phone |
 | Calendar (only if you turn on calendar in At a Glance) | Show your next event | Stays on your phone |
@@ -25,7 +26,7 @@ sent over the internet.
 
 - **Weather** (At a Glance): your approximate location (latitude/longitude, rounded) is sent to
   [Open-Meteo](https://open-meteo.com/) to get the forecast. No identifier is sent.
-- **UV index and air quality** (Today card, with weather on): the same rounded location (about 1 km) is
+- **UV index and air quality** (At a Glance and the Today card, with weather on): the same rounded location (about 1 km) is
   sent to Open-Meteo's forecast and [air-quality](https://open-meteo.com/en/docs/air-quality-api) APIs,
   at most about every 30 minutes while the home screen is showing. No identifier is sent.
 - **Place name** (Today card, with weather or drive times on and location allowed): to show the area you
@@ -37,7 +38,8 @@ sent over the internet.
 - **Drive times** (At a Glance, if you add a place): your approximate current location and the coordinates
   of the place (for example your home or work) are sent to the free
   [OSRM](https://project-osrm.org/) routing service, or to TomTom if you add your own TomTom key, each time
-  the drive time refreshes (at most about every 10 minutes while it is showing). No identifier is sent.
+  the drive time refreshes (at most about every 10 minutes while it is showing, or about every 4 minutes
+  with your own TomTom key). No identifier is sent.
   Turning a typed address into coordinates uses Android's built-in geocoder (see Place name above).
 - **Home and work address search** (Settings, if you set a home or work place): the text you type is
   sent to [Photon](https://photon.komoot.io/), an OpenStreetMap address search, and to Android's
@@ -69,7 +71,9 @@ Updates come from Google Play; the app itself never downloads or installs app co
 - **Location (approximate)** — weather, UV and air quality, the place name on the Today card, drive times
   and listing nearby places first in address search. Optional.
 - **Contacts, Calendar** — search results and your next event. Optional, off until you turn them on.
-- **Notification access** — dots, Now playing and summaries. Optional.
+- **Notification access** — dots, Now playing, live updates and summaries. Optional.
+- **Do Not Disturb access** — silences the phone while Quiet mode's focus timer runs or when you ask Fluid AI to.
+  Optional.
 - **Usage access** — smarter app suggestions. Optional.
 - **Accessibility service ("Fluid AI gestures")** — used **only** to lock the screen when you double-tap
   the home screen, to open the notification shade when you swipe down and, if you pick a volume panel

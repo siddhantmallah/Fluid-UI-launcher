@@ -3,6 +3,16 @@
 Newest first. Each "## version — date" section is shown in "What's new" after updating, and
 scripts/release.ps1 prints it as the Play Store release notes (keep it under 500 characters).
 
+## 1.4.6 — 2026-12-17
+- New Liquid Glass: clear folders, menus and Linux desktop with fine bright edges.
+- App icons redrawn as layered glass.
+- At a Glance: honest drive times, live directions, timers and deliveries.
+- Quiet mode: 8 clocks, to-dos, focus timer, colours from your wallpaper.
+- Widgets grow back after shrinking; stacks flip, move and resize.
+- The drawer's search pill stays in view.
+- Mika and Tetsu answer with sound and vibration.
+- Faster and smoother throughout.
+
 ## 1.4.5 — 2026-12-10
 - The app drawer's search pill grows smoothly into a search field and back.
 - It rides up with the keyboard; Back puts the keyboard away and keeps your search.

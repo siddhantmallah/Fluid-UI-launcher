@@ -21,31 +21,47 @@ fun FitRow(
     spacing: Dp = 0.dp,
     squeezeFirst: Boolean = true,
     verticalAlignment: Alignment.Vertical = Alignment.CenterVertically,
+    /** With more than one row, what doesn't fit on the first carries on below it. */
+    rows: Int = 1,
+    rowSpacing: Dp = 6.dp,
     content: @Composable () -> Unit,
 ) {
     Layout(content, modifier) { measurables, constraints ->
         val gap = spacing.roundToPx()
         val maxW = if (constraints.hasBoundedWidth) constraints.maxWidth else Int.MAX_VALUE
         val loose = constraints.copy(minWidth = 0, minHeight = 0)
-        val placed = ArrayList<Placeable>(measurables.size)
+        val lines = arrayListOf(ArrayList<Placeable>(measurables.size))
         var used = 0
+        var widest = 0
         for ((i, m) in measurables.withIndex()) {
-            val start = if (placed.isEmpty()) 0 else used + gap
+            val wants = m.maxIntrinsicWidth(loose.maxHeight)
+            var start = if (lines.last().isEmpty()) 0 else used + gap
+            if (wants > maxW - start && lines.size < rows && start > 0) {
+                lines += ArrayList<Placeable>()
+                start = 0
+            }
             val room = maxW - start
             if (room <= 0) break
-            val wants = m.maxIntrinsicWidth(loose.maxHeight)
             if (wants > room && !(i == 0 && squeezeFirst)) break
             val p = m.measure(loose.copy(maxWidth = room))
-            placed += p
+            lines.last() += p
             used = start + p.width
+            widest = maxOf(widest, used)
         }
-        val height = (placed.maxOfOrNull { it.height } ?: 0).coerceIn(constraints.minHeight, constraints.maxHeight)
-        val width = used.coerceIn(constraints.minWidth, maxW)
+        val heights = lines.map { line -> line.maxOfOrNull { it.height } ?: 0 }
+        val between = rowSpacing.roundToPx()
+        val height = (heights.sum() + between * (lines.count { it.isNotEmpty() } - 1).coerceAtLeast(0)).coerceIn(constraints.minHeight, constraints.maxHeight)
+        val width = widest.coerceIn(constraints.minWidth, maxW)
         layout(width, height) {
-            var x = 0
-            placed.forEach { p ->
-                p.placeRelative(x, verticalAlignment.align(p.height, height))
-                x += p.width + gap
+            var y = 0
+            lines.forEachIndexed { n, line ->
+                val h = if (lines.size == 1) height else heights[n]
+                var x = 0
+                line.forEach { p ->
+                    p.placeRelative(x, y + verticalAlignment.align(p.height, h))
+                    x += p.width + gap
+                }
+                y += h + between
             }
         }
     }

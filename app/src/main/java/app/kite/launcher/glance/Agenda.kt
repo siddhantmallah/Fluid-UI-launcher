@@ -31,6 +31,9 @@ data class AgendaEvent(
     }
 }
 
+/** See [Agenda.ahead]. */
+data class DayAhead(val tomorrow: AgendaEvent?, val allDay: AgendaEvent?)
+
 /** Next timed calendar event (today, not declined) for At a Glance. */
 object Agenda {
     private val meetingLink = Regex(
@@ -84,6 +87,43 @@ object Agenda {
             }
         }
         return list
+    }
+
+    /** Tomorrow's first timed event, and what's on all day today (birthdays, holidays). Blocking. */
+    fun ahead(context: Context, now: Long = System.currentTimeMillis()): DayAhead {
+        if (!hasPermission(context)) return DayAhead(null, null)
+        val zone = java.time.ZoneId.systemDefault()
+        val today = java.time.Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
+        val from = today.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+        val to = today.plusDays(2).atStartOfDay(zone).toInstant().toEpochMilli()
+        // All-day events are stored from midnight to midnight UTC, whatever the time zone here.
+        val utc = today.atStartOfDay(java.time.ZoneOffset.UTC).toInstant().toEpochMilli()
+        val uri = CalendarContract.Instances.CONTENT_URI.buildUpon().also {
+            ContentUris.appendId(it, minOf(now, utc) - 12 * 3_600_000L)
+            ContentUris.appendId(it, to)
+        }.build()
+        val projection = arrayOf(
+            CalendarContract.Instances.EVENT_ID, CalendarContract.Instances.TITLE, CalendarContract.Instances.BEGIN,
+            CalendarContract.Instances.END, CalendarContract.Instances.ALL_DAY,
+        )
+        val selection = "${CalendarContract.Instances.SELF_ATTENDEE_STATUS} != ${CalendarContract.Attendees.ATTENDEE_STATUS_DECLINED} AND ${CalendarContract.Instances.VISIBLE} = 1"
+        var first: AgendaEvent? = null
+        var allDay: AgendaEvent? = null
+        runCatching {
+            context.contentResolver.query(uri, projection, selection, null, "${CalendarContract.Instances.BEGIN} ASC")?.use { c ->
+                while (c.moveToNext()) {
+                    val title = c.getString(1)?.takeIf { it.isNotBlank() } ?: continue
+                    val begin = c.getLong(2)
+                    val end = c.getLong(3)
+                    if (c.getInt(4) == 1) {
+                        if (allDay == null && begin <= utc && end > utc) allDay = event(c.getLong(0), title, begin, end, null, null)
+                    } else if (first == null && begin in from until to) {
+                        first = event(c.getLong(0), title, begin, end, null, null)
+                    }
+                }
+            }
+        }
+        return DayAhead(first, allDay)
     }
 
     /** Blocking — call from a background dispatcher. */

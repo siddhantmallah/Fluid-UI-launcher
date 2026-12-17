@@ -19,6 +19,8 @@ class KiteApp : Application() {
     val widgets by lazy { Widgets(this) }
     val media by lazy { MediaWatcher(this) }
     val notifications by lazy { NotificationCenter() }
+    /** Routes, timers and deliveries for At a Glance. */
+    val live by lazy { app.kite.launcher.system.LiveNow() }
 
     override fun onCreate() {
         super.onCreate()

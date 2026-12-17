@@ -174,7 +174,7 @@ fun TodayCard(settings: Settings, modifier: Modifier = Modifier) {
             append("Weather: ${w.temperature}${w.unit}, ${weatherLabel(w.code)}. ")
             w.rainAt?.let { append("Rain likely around ${timeFormat.format(Date(it))}. ") }
         }
-        trip?.let { append("Drive to next event: ${it.minutes} min. ") }
+        trip?.let { append("Drive to next event: ${it.time}. ") }
         media?.takeIf { settings.nowPlaying && it.playing && !app.kite.launcher.system.AppLock.isLocked(it.packageName, android.os.Process.myUserHandle()) }?.let { append("Playing: ${it.title}${it.artist?.let { a -> " by $a" } ?: ""}. ") }
         if (waiting.isNotEmpty()) append("Unread notifications from: ${waiting.joinToString(", ")}. ")
     }
@@ -220,7 +220,7 @@ fun TodayCard(settings: Settings, modifier: Modifier = Modifier) {
         }
         trip?.let { t ->
             val leaveAt = (nextWithPlace?.begin ?: now) - t.minutes * 60_000L
-            val text = if (leaveAt <= now) "Leave now · ${t.minutes} min drive" else "Leave by ${timeFormat.format(Date(leaveAt))} · ${t.minutes} min"
+            val text = if (leaveAt <= now) "Leave now · ${t.time} drive" else "Leave by ${timeFormat.format(Date(leaveAt))} · ${t.time}"
             add(TodayPill("trip", null, text, Icons.Outlined.DirectionsCar, onClick = { Travel.openDirections(context, t.dest) }))
         }
         weather?.let { w ->

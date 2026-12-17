@@ -43,7 +43,7 @@ class LiveTime {
 }
 
 @Composable
-fun rememberLiveTime(activeSeconds: Float = 8f): LiveTime {
+fun rememberLiveTime(activeSeconds: Float = 3f): LiveTime {
     val live = remember { LiveTime() }
     LifecycleResumeEffect(Unit) {
         live.wake()
@@ -63,6 +63,9 @@ fun rememberLiveTime(activeSeconds: Float = 8f): LiveTime {
                 }
                 last = t
             }
+            // 30 fps is plenty for a small icon that turns slowly, and each of its frames redraws the whole home screen
+            // just as you come back to it and start swiping.
+            kotlinx.coroutines.delay(26)
         }
     }
     return live

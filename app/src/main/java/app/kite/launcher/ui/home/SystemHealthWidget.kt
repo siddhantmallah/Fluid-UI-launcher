@@ -291,7 +291,7 @@ fun SystemHealthWidget(w: Int, h: Int, modifier: Modifier = Modifier, visible: B
     ) {
         Crossfade(hist.ready, label = "ready") { ready ->
             if (!ready) {
-                ReadingSensors(ink, strip = h <= 1)
+                ReadingSensors(ink, strip = h <= 1, visible)
             } else when {
                 h <= 1 -> StripLayout(vitals, ink, w, usage, actions)
                 w <= 2 -> NarrowLayout(vitals, ink, usage, actions)
@@ -833,9 +833,14 @@ private fun TopAppTile(usage: UsageView, ink: Ink, actions: UsageActions, size: 
 
 /** Before the first sample only: soft placeholder shapes with a gentle shimmer. */
 @Composable
-private fun ReadingSensors(ink: Ink, strip: Boolean) {
-    val t = rememberInfiniteTransition(label = "shimmer")
-    val x by t.animateFloat(-0.5f, 1.5f, infiniteRepeatable(tween(1400, easing = LinearEasing)), label = "x")
+private fun ReadingSensors(ink: Ink, strip: Boolean, moving: Boolean) {
+    // Off screen nothing is measured yet, so the shimmer would run, unseen, for as long as you stay on the page next to it,
+    // redrawing home non-stop.
+    val x = if (moving) {
+        rememberInfiniteTransition(label = "shimmer").animateFloat(-0.5f, 1.5f, infiniteRepeatable(tween(1400, easing = LinearEasing)), label = "x").value
+    } else {
+        -0.5f
+    }
     Canvas(Modifier.fillMaxSize().padding(16.dp)) {
         val base = ink.track
         val hi = ink.text.copy(alpha = if (ink.dark) 0.16f else 0.12f)

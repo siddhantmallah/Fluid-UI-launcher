@@ -70,6 +70,7 @@ import java.util.Locale
 
 /** Where popovers open below each style's top panel. */
 internal fun popoverTop(style: DesktopStyle): Dp = when (style) {
+    DesktopStyle.Glass -> 50.dp
     DesktopStyle.Fluid -> 54.dp
     DesktopStyle.Elementary -> 36.dp
     DesktopStyle.Ubuntu -> 38.dp
@@ -98,7 +99,7 @@ fun DistroBackdrop(style: DesktopStyle) {
             DesktopStyle.Elementary -> calmHills(p)
             DesktopStyle.Ubuntu -> aubergineRibbons(p)
             DesktopStyle.Kali -> midnightGrid(p)
-            DesktopStyle.Fluid -> drawRect(Brush.verticalGradient(listOf(p.bg, p.bg2)))
+            DesktopStyle.Glass, DesktopStyle.Fluid -> drawRect(Brush.verticalGradient(listOf(p.bg, p.bg2)))
         }
     }
 }

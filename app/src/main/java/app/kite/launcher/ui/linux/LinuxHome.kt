@@ -1,5 +1,7 @@
 package app.kite.launcher.ui.linux
 
+import androidx.compose.ui.graphics.asComposeRenderEffect
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -48,6 +50,7 @@ import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
@@ -78,9 +81,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.kite.launcher.AppItem
+import app.kite.launcher.data.IconLook
 import app.kite.launcher.system.SystemHistory
 import app.kite.launcher.system.SystemStats
 import app.kite.launcher.ui.components.AppIcon
+import app.kite.launcher.ui.components.LocalIconLook
 import kotlinx.coroutines.launch
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -95,6 +100,11 @@ private val workspaceNames = listOf("desktop", "terminal", "monitor")
 @Composable
 fun LinuxHome(
     apps: List<AppItem>,
+    /** Your own dock and home screen apps, so the desktop shows what you really use. */
+    dockApps: List<AppItem>,
+    homeApps: List<AppItem>,
+    /** Fires when Home is pressed: back to the desktop, with everything closed. */
+    homeEvents: kotlinx.coroutines.flow.Flow<Boolean>,
     onLaunch: (AppItem, Rect?) -> Unit,
     onExit: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -109,7 +119,7 @@ fun LinuxHome(
     val style = DesktopStyle.byId(styleId)
     val palette = LinuxPalettes.byId(themeId)
     // Light palettes (elementary) need dark status-bar icons; the launcher's own choice follows the wallpaper.
-    val lightBars = palette.bg.luminance() > 0.5f
+    val lightBars = style != DesktopStyle.Glass && palette.bg.luminance() > 0.5f
     androidx.compose.runtime.DisposableEffect(lightBars) {
         app.kite.launcher.ui.BarOverride.light.value = lightBars
         onDispose { app.kite.launcher.ui.BarOverride.light.value = null }
@@ -122,8 +132,10 @@ fun LinuxHome(
     var matrix by remember { mutableStateOf(false) }
     var focusTerminal by remember { mutableStateOf(false) }
     val terminal = remember { TerminalState().also { it.style = style; Shell.motd(it) } }
-    val dock = remember(apps) { pickDockApps(apps, 4) }
-    val desktopApps = remember(apps, dock) { (dock + apps).distinct().take(12) }
+    val dock = remember(apps, dockApps) { (dockApps + pickDockApps(apps, 5)).distinctBy { it.key }.take(5) }
+    val desktopApps = remember(apps, dock, homeApps) {
+        (homeApps + dockApps + apps).distinctBy { it.key }.filterNot { a -> dock.any { it.key == a.key } }.take(12)
+    }
     val imeVisible = WindowInsets.isImeVisible
     SideEffect { terminal.style = style }
 
@@ -137,9 +149,9 @@ fun LinuxHome(
     /** A new desktop style brings its own palette (elementary light, Yaru, Kali midnight, otter teal). */
     fun applyStyle(st: DesktopStyle) {
         styleId = st.id
-        themeId = st.defaultPalette
+        themeId = LinuxPrefs.defaultPalette(context, st)
         terminal.style = st
-        LinuxPrefs.save(context, st, st.defaultPalette)
+        LinuxPrefs.save(context, st, themeId)
     }
     fun applyPalette(pal: LinuxPalette) {
         themeId = pal.id
@@ -185,16 +197,47 @@ fun LinuxHome(
         }
     }
 
+    LaunchedEffect(homeEvents) {
+        homeEvents.collect {
+            matrix = false
+            activities = false
+            closePopovers()
+            if (pager.currentPage != 0) goTo(0)
+        }
+    }
+
     val openOverview = { closePopovers(); activities = true }
     val toggleCalendar = { menu = false; calendar = !calendar }
     val toggleMenu = { calendar = false; menu = !menu }
     val openTerminal = { closePopovers(); goTo(1); focusTerminal = true }
 
-    CompositionLocalProvider(LocalLinux provides palette, LocalDesktopStyle provides style) {
+    val onGlass = style == DesktopStyle.Glass
+    val desktopGlass = rememberDesktopGlass(onGlass, palette.light)
+    CompositionLocalProvider(
+        LocalLinux provides palette,
+        LocalDesktopStyle provides style,
+        LocalDesktopGlass provides desktopGlass,
+        // The glass desktop is designed around glass icons, whatever the launcher's own icon style is.
+        LocalIconLook provides if (onGlass) IconLook.IOS else LocalIconLook.current,
+    ) {
         Box(modifier.fillMaxSize().background(palette.bg)) {
-            if (style == DesktopStyle.Fluid) Backdrop(pager) else DistroBackdrop(style)
+            // Glass: the desktop blurs while something floats over it.
+            val glass = style == DesktopStyle.Glass
+            val haze = animateFloatAsState(if (glass && (menu || calendar || activities)) 1f else 0f, spring(stiffness = 500f), label = "haze")
+            Box(
+                Modifier.fillMaxSize().graphicsLayer {
+                    val r = haze.value * 26.dp.toPx()
+                    renderEffect = if (r > 1f && android.os.Build.VERSION.SDK_INT >= 31) desktopHaze(r) else null
+                },
+            ) {
+            when (style) {
+                DesktopStyle.Glass -> GlassWallpaper()
+                DesktopStyle.Fluid -> Backdrop(pager)
+                else -> DistroBackdrop(style)
+            }
             Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
                 when (style) {
+                    DesktopStyle.Glass -> GlassMenuBar(pager.currentPage, onWorkspace = { closePopovers(); goTo(it) }, onSearch = openOverview, onControls = toggleMenu)
                     DesktopStyle.Fluid -> TopPanel(stats = stats, pager = pager, onActivities = openOverview, onClock = toggleCalendar, onTray = toggleMenu)
                     DesktopStyle.Elementary -> ElementaryPanel(stats, onApplications = openOverview, onClock = toggleCalendar, onTray = toggleMenu)
                     DesktopStyle.Ubuntu -> UbuntuTopBar(stats, pager.currentPage, onActivities = openOverview, onClock = toggleCalendar, onTray = toggleMenu)
@@ -224,8 +267,15 @@ fun LinuxHome(
                         modifier = Modifier.weight(1f).fillMaxHeight().padding(top = if (style == DesktopStyle.Fluid) 0.dp else 6.dp),
                         key = { it },
                     ) { page ->
+                        CompositionLocalProvider(LocalLinux provides if (glass) remember(palette) { LinuxPalettes.onGlass(palette) } else palette) {
                         when (page) {
-                            0 -> LinuxDesktop(
+                            0 -> if (glass) GlassDesktop(
+                                stats = stats,
+                                desktopApps = desktopApps,
+                                onLaunch = launch,
+                                onCalendar = toggleCalendar,
+                                onMonitor = { goTo(2) },
+                            ) else LinuxDesktop(
                                 stats = stats,
                                 apps = apps,
                                 desktopApps = desktopApps,
@@ -240,19 +290,23 @@ fun LinuxHome(
                                 focusRequest = focusTerminal,
                                 onFocusHandled = { focusTerminal = false },
                                 active = pager.currentPage == 1,
+                                onDesktop = { goTo(0) },
                             )
                             else -> LinuxMonitor(stats)
+                        }
                         }
                     }
                 }
                 // Bottom docks (Fluid, elementary). Ubuntu's dock is on the left; Kali style keeps launchers in its panel.
                 AnimatedVisibility(
-                    !imeVisible && (style == DesktopStyle.Fluid || style == DesktopStyle.Elementary),
+                    !imeVisible && (glass || style == DesktopStyle.Fluid || style == DesktopStyle.Elementary),
                     enter = fadeIn() + expandVertically(),
                     exit = fadeOut() + shrinkVertically(),
                 ) {
                     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                        if (style == DesktopStyle.Elementary) {
+                        if (glass) {
+                            GlassDock(dock, pager.currentPage, onApps = openOverview, onTerminal = openTerminal, onLaunch = launch)
+                        } else if (style == DesktopStyle.Elementary) {
                             PageDots(pager.currentPage, ::goTo)
                             PlankDock(
                                 apps = dock,
@@ -275,9 +329,18 @@ fun LinuxHome(
                     }
                 }
             }
-            Scrim(menu || calendar, alpha = if (palette.light) 0.18f else 0.3f) { closePopovers() }
-            Popover(menu, Alignment.TopEnd, TransformOrigin(1f, 0f), top = popoverTop(style)) {
-                SystemMenu(
+            }
+            Scrim(menu || calendar, alpha = if (glass) 0.34f else if (palette.light) 0.18f else 0.3f) { closePopovers() }
+            Popover(menu, Alignment.TopEnd, TransformOrigin(1f, 0f), top = popoverTop(style), bare = glass) {
+                if (glass) GlassControls(
+                    onStyle = { applyStyle(it) },
+                    onTheme = { applyPalette(it) },
+                    onSettings = { closePopovers(); onOpenSettings() },
+                    onNotifications = { closePopovers(); onOpenNotifications() },
+                    onMonitor = { closePopovers(); goTo(2) },
+                    onExit = { closePopovers(); onExit() },
+                    onLeave = { closePopovers() },
+                ) else SystemMenu(
                     stats = stats,
                     onStyle = { applyStyle(it) },
                     onTheme = { applyPalette(it) },
@@ -291,7 +354,8 @@ fun LinuxHome(
             Popover(calendar, Alignment.TopCenter, TransformOrigin(0.5f, 0f), top = popoverTop(style)) {
                 CalendarMenu(onNotifications = { closePopovers(); onOpenNotifications() })
             }
-            ActivitiesOverlay(activities, apps, launch, onClose = { activities = false })
+            if (glass) GlassApps(activities, apps, launch, onClose = { activities = false })
+            else ActivitiesOverlay(activities, apps, launch, onClose = { activities = false })
             if (matrix) MatrixRain(onDone = { matrix = false })
         }
     }
@@ -564,4 +628,16 @@ private fun DockApp(app: AppItem, onLaunch: (AppItem, Rect?) -> Unit) {
         }
         Spacer(Modifier.height(6.dp))
     }
+}
+
+/** The desktop out of focus behind a floating panel, its colours a little richer, as they are through thick glass. */
+@androidx.annotation.RequiresApi(31)
+private fun desktopHaze(radius: Float): androidx.compose.ui.graphics.RenderEffect =
+    androidx.compose.ui.graphics.BlurEffect(richer, radius, radius, androidx.compose.ui.graphics.TileMode.Clamp)
+
+@get:androidx.annotation.RequiresApi(31)
+private val richer by lazy {
+    android.graphics.RenderEffect.createColorFilterEffect(
+        android.graphics.ColorMatrixColorFilter(android.graphics.ColorMatrix().apply { setSaturation(1.35f) }),
+    ).asComposeRenderEffect()
 }

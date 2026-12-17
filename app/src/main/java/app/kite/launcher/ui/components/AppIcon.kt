@@ -54,7 +54,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.kite.launcher.AppItem
 import app.kite.launcher.data.AppEntry
+import app.kite.launcher.data.IconFinish
 import app.kite.launcher.data.IconStyle
+import app.kite.launcher.data.IconTone
 import app.kite.launcher.kite
 
 /** The chosen icon pack's package ("" = the apps' own icons). */
@@ -73,6 +75,9 @@ val LocalIconOverrides = androidx.compose.runtime.staticCompositionLocalOf { emp
 val LocalQuiet = androidx.compose.runtime.staticCompositionLocalOf { false }
 private val GreyFilter = androidx.compose.ui.graphics.ColorFilter.colorMatrix(androidx.compose.ui.graphics.ColorMatrix().apply { setToSaturation(0f) })
 
+/** A finger on the icon dims it, at once. */
+private val PressedFilter = androidx.compose.ui.graphics.ColorFilter.tint(androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.28f), androidx.compose.ui.graphics.BlendMode.SrcAtop)
+
 @Composable
 fun rememberIconStyle(themed: Boolean): IconStyle {
     val cs = MaterialTheme.colorScheme
@@ -82,16 +87,20 @@ fun rememberIconStyle(themed: Boolean): IconStyle {
     val shape = LocalIconShape.current
     val themeAll = LocalThemeAllIcons.current
     val look = LocalIconLook.current
-    val dark = when (LocalIconTone.current) {
-        app.kite.launcher.data.IconTone.Light -> false
-        app.kite.launcher.data.IconTone.Dark -> true
-        app.kite.launcher.data.IconTone.Auto -> cs.background.luminance() < 0.5f
+    val night = cs.background.luminance() < 0.5f
+    val finish = when (LocalIconTone.current) {
+        IconTone.Light -> IconFinish.Light
+        IconTone.Dark -> IconFinish.Dark
+        IconTone.Auto -> if (night) IconFinish.Dark else IconFinish.Light
+        IconTone.Clear -> if (night) IconFinish.ClearDark else IconFinish.ClearLight
+        IconTone.Tinted -> if (night) IconFinish.TintedDark else IconFinish.TintedLight
     }
-    return remember(themed, bg, fg, pack, shape, themeAll, look, dark) { IconStyle(themed, bg, fg, pack, shape, themeAll, look, dark) }
+    val tint = if (finish.tinted) cs.primary.toArgb() else 0
+    return remember(themed, bg, fg, pack, shape, themeAll, look, finish, tint) { IconStyle(themed, bg, fg, pack, shape, themeAll, look, finish, tint) }
 }
 
 @Composable
-fun AppIcon(entry: AppEntry, size: Dp, themed: Boolean, modifier: Modifier = Modifier) {
+fun AppIcon(entry: AppEntry, size: Dp, themed: Boolean, modifier: Modifier = Modifier, pressed: Boolean = false) {
     val repo = LocalContext.current.kite.apps
     val px = with(LocalDensity.current) { size.roundToPx() }
     val style = rememberIconStyle(themed)
@@ -101,7 +110,7 @@ fun AppIcon(entry: AppEntry, size: Dp, themed: Boolean, modifier: Modifier = Mod
         if (value == null) repo.savedIcon(entry, px, style, override)?.let { value = it }
         value = repo.icon(entry, px, style, override)
     }
-    IconImage(bitmap, size, modifier)
+    IconImage(bitmap, size, modifier, pressed)
 }
 
 @Composable
@@ -115,10 +124,10 @@ fun ShortcutIcon(shortcut: ShortcutInfo, size: Dp, modifier: Modifier = Modifier
 }
 
 @Composable
-private fun IconImage(bitmap: ImageBitmap?, size: Dp, modifier: Modifier) {
+private fun IconImage(bitmap: ImageBitmap?, size: Dp, modifier: Modifier, pressed: Boolean = false) {
     Box(modifier.size(size), contentAlignment = Alignment.Center) {
         if (bitmap != null) {
-            Image(bitmap, contentDescription = null, modifier = Modifier.fillMaxSize(), colorFilter = if (LocalQuiet.current) GreyFilter else null)
+            Image(bitmap, contentDescription = null, modifier = Modifier.fillMaxSize(), colorFilter = if (pressed) PressedFilter else if (LocalQuiet.current) GreyFilter else null)
         } else {
             Box(
                 Modifier
@@ -193,11 +202,11 @@ fun AppTile(
         } else {
             Modifier
         }
-        // Fluid: icons squish under your finger and spring back.
+        // Fluid: icons give a little under your finger and settle back without wobbling.
         val pressed by interaction.collectIsPressedAsState()
         val squish by animateFloatAsState(
-            if (pressed && LocalFluid.current) 0.86f else 1f,
-            spring(dampingRatio = 0.42f, stiffness = 650f),
+            if (pressed && LocalFluid.current) 0.93f else 1f,
+            spring(dampingRatio = 0.78f, stiffness = 900f),
             label = "squish",
         )
         val tone = LocalCellTone.current
@@ -219,7 +228,7 @@ fun AppTile(
                 ),
             contentAlignment = Alignment.Center,
         ) {
-            AppIcon(app.entry, if (suggested) iconSize - 8.dp else iconSize, themed, Modifier.onGloballyPositioned { iconCoords.value = it })
+            AppIcon(app.entry, if (suggested) iconSize - 8.dp else iconSize, themed, Modifier.onGloballyPositioned { iconCoords.value = it }, pressed)
             if (!LocalQuiet.current) NotificationBadge(badge, iconSize, Modifier.align(Alignment.TopEnd).offset(x = 3.dp, y = (-3).dp))
             if (app.locked) LockBadge(iconSize, Modifier.align(Alignment.BottomEnd).offset(x = 3.dp, y = 3.dp))
         }

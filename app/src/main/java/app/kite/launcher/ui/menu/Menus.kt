@@ -1,5 +1,7 @@
 package app.kite.launcher.ui.menu
 
+import androidx.compose.ui.graphics.luminance
+import app.kite.launcher.ui.fluid.liquidGlass
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -91,6 +93,7 @@ import app.kite.launcher.data.HomeItem
 import app.kite.launcher.data.ProfileKind
 import app.kite.launcher.kite
 import app.kite.launcher.system.SystemActions
+import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.SelfImprovement
 import androidx.compose.material.icons.outlined.Terminal
 import app.kite.launcher.ui.components.AppIcon
@@ -317,6 +320,7 @@ fun HomeMenuSheet(
     onWallpapers: (() -> Unit)? = null,
     quiet: Boolean = false,
     onQuiet: () -> Unit = {},
+    onQuietClock: () -> Unit = {},
     onWidgets: () -> Unit,
     onDismiss: () -> Unit,
     onTidy: () -> Unit = {},
@@ -328,6 +332,7 @@ fun HomeMenuSheet(
     if (app.kite.launcher.ui.fluid.LocalFluid.current && app.kite.launcher.ui.fluid.gooSupported && origin != null && android.os.Build.VERSION.SDK_INT >= 31) {
         val items = buildList<Triple<ImageVector, String, () -> Unit>> {
             add(Triple(Icons.Outlined.SelfImprovement, if (quiet) "Leave quiet mode" else "Quiet mode") { onQuiet() })
+            if (quiet) add(Triple(Icons.Outlined.Schedule, "Change clock") { onQuietClock() })
             if (!quiet) add(Triple(Icons.Outlined.Widgets, "Widgets") { onWidgets() })
             if (!quiet) add(Triple(Icons.Outlined.AutoAwesome, "Tidy up with AI") { onTidy() })
             if (!quiet) add(Triple(Icons.Outlined.Terminal, "Linux mode") { onLinux() })
@@ -342,6 +347,10 @@ fun HomeMenuSheet(
         HomeMenuRow(Icons.Outlined.SelfImprovement, if (quiet) "Leave quiet mode" else "Quiet mode") {
             onDismiss()
             onQuiet()
+        }
+        if (quiet) HomeMenuRow(Icons.Outlined.Schedule, "Change clock") {
+            onDismiss()
+            onQuietClock()
         }
         HomeMenuRow(Icons.Outlined.AutoAwesome, "Tidy up with AI") {
             onDismiss()
@@ -480,10 +489,11 @@ fun GroupPickerDialog(
 @androidx.annotation.RequiresApi(31)
 @Composable
 private fun LiquidHomeMenu(origin: androidx.compose.ui.geometry.Offset, items: List<Triple<ImageVector, String, () -> Unit>>, onDismiss: () -> Unit) {
-    val progress = androidx.compose.runtime.remember { androidx.compose.animation.core.Animatable(0f) }
+    val floating = app.kite.launcher.ui.fluid.LocalFloatingGlass.current
+    val progress = floating.menu
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     var closing by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
-    androidx.compose.runtime.LaunchedEffect(Unit) { progress.animateTo(1f, androidx.compose.animation.core.spring(dampingRatio = 0.66f, stiffness = 240f)) }
+    androidx.compose.runtime.LaunchedEffect(Unit) { progress.snapTo(0f); progress.animateTo(1f, androidx.compose.animation.core.spring(dampingRatio = 0.66f, stiffness = 240f)) }
     fun close(then: () -> Unit = {}) {
         if (closing) return
         closing = true
@@ -496,7 +506,9 @@ private fun LiquidHomeMenu(origin: androidx.compose.ui.geometry.Offset, items: L
     androidx.activity.compose.BackHandler { close() }
     val density = androidx.compose.ui.platform.LocalDensity.current
     val cs = MaterialTheme.colorScheme
-    val glass = cs.surfaceContainerHigh
+    val dark = cs.surface.luminance() < 0.5f
+    val veil = floating.veil(dark, cs.surfaceContainerHigh)
+    val glass = veil.copy(alpha = 1f)
     androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
         val screenW = with(density) { maxWidth.toPx() }
         val screenH = with(density) { maxHeight.toPx() }
@@ -520,7 +532,7 @@ private fun LiquidHomeMenu(origin: androidx.compose.ui.geometry.Offset, items: L
                     alpha = progress.value.coerceIn(0f, 1f)
                     compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha // no full-screen offscreen buffer
                 }
-                .background(androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.25f))
+                .background(androidx.compose.ui.graphics.Color.Black.copy(alpha = floating.dim(dark, 0.25f)))
                 .clickable(remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, null) { close() },
         )
         val blur = with(density) { 14.dp.toPx() }
@@ -533,7 +545,7 @@ private fun LiquidHomeMenu(origin: androidx.compose.ui.geometry.Offset, items: L
             minOf(origin.x, left, oL) - reach, minOf(origin.y, top, oT) - reach,
             maxOf(origin.x, left + menuW, oL + menuW * over) + reach, maxOf(origin.y, top + menuH, oT + menuH * over) + reach,
         )
-        app.kite.launcher.ui.fluid.BoundedCanvas(gooArea, { renderEffect = app.kite.launcher.ui.fluid.gooEffect(blur) }) {
+        app.kite.launcher.ui.fluid.BoundedCanvas(gooArea, { renderEffect = app.kite.launcher.ui.fluid.gooEffect(blur, veil.alpha) }) {
             val p = progress.value
             val pc = p.coerceIn(0f, 1f)
             val r = with(density) { 26.dp.toPx() }
@@ -542,8 +554,18 @@ private fun LiquidHomeMenu(origin: androidx.compose.ui.geometry.Offset, items: L
             val t = origin.y + (top - origin.y) * p
             val w = (menuW * p).coerceAtLeast(1f)
             val h = (menuH * p).coerceAtLeast(1f)
-            drawRoundRect(glass, androidx.compose.ui.geometry.Offset(l, t), androidx.compose.ui.geometry.Size(w, h), androidx.compose.ui.geometry.CornerRadius(with(density) { 28.dp.toPx() }))
+            drawRoundRect(glass, androidx.compose.ui.geometry.Offset(l, t), androidx.compose.ui.geometry.Size(w, h), androidx.compose.ui.geometry.CornerRadius(with(density) { 24.8.dp.toPx() /* the goo rounds it to the 28 dp of the line of light */ }))
         }
+        Box(
+            Modifier
+                .offset { androidx.compose.ui.unit.IntOffset(left.toInt(), top.toInt()) }
+                .size(with(density) { menuW.toDp() }, with(density) { menuH.toDp() })
+                .graphicsLayer {
+                    alpha = ((progress.value - 0.7f) / 0.3f).coerceIn(0f, 1f)
+                    compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
+                }
+                .liquidGlass(RoundedCornerShape(28.dp), fill = 0f, rim = if (dark) 0.6f else 0.9f, lens = false, shadow = false),
+        )
         Column(
             Modifier
                 .offset { androidx.compose.ui.unit.IntOffset(left.toInt(), top.toInt()) }
@@ -570,7 +592,7 @@ private fun LiquidHomeMenu(origin: androidx.compose.ui.geometry.Offset, items: L
                         .padding(horizontal = 12.dp),
                 ) {
                     val ai = icon == Icons.Outlined.AutoAwesome
-                    Icon(icon, contentDescription = null, tint = if (ai) cs.primary else cs.onSurfaceVariant, modifier = Modifier.size(22.dp))
+                    Icon(icon, contentDescription = null, tint = if (ai && !floating.soft) cs.primary else cs.onSurface, modifier = Modifier.size(22.dp))
                     Text(title, style = MaterialTheme.typography.bodyLarge, color = cs.onSurface, modifier = Modifier.padding(start = 14.dp))
                 }
             }

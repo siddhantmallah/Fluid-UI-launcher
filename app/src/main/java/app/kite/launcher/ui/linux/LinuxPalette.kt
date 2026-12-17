@@ -63,6 +63,41 @@ data class LinuxPalette(
 }
 
 object LinuxPalettes {
+    val GlassLight = LinuxPalette(
+        id = "glass", title = "Glass · light",
+        bg = Color(0xFFF2F5FA), bg2 = Color(0xFFE6ECF5),
+        surface = Color(0xFFFFFFFF), surfaceHi = Color(0xFFFFFFFF), border = Color(0xFFD5DCE8),
+        fg = Color(0xFF1D1D1F), dim = Color(0xFF63666E),
+        accent = Color(0xFF0A7AFF), accent2 = Color(0xFF5E5CE6),
+        green = Color(0xFF28A948), yellow = Color(0xFFE08600), red = Color(0xFFE5342B),
+        blue = Color(0xFF0A7AFF), magenta = Color(0xFFA048D4), cyan = Color(0xFF1C93AB),
+        light = true,
+    )
+    /**
+     * For words straight on clear glass: white, in light and dark, like the wallpaper's own labels. Panels that are paper-like
+     * (popovers) keep the palette's own colours.
+     */
+    fun onGlass(p: LinuxPalette): LinuxPalette = GlassDark.copy(
+        id = p.id, title = p.title, fg = Color.White, dim = Color.White.copy(alpha = 0.70f),
+        // Chips and lines on the glass: the same slate a shade lighter, never black holes or white wires.
+        bg = if (p.light) Color(0xFF5D6B8A) else Color(0xFF3B4560), border = if (p.light) Color(0xFF93A3C4) else Color(0xFF5F6C8C),
+        surface = if (p.light) Color(0xFF4A5672) else Color(0xFF2A3145), surfaceHi = if (p.light) Color(0xFF5D6B8A) else Color(0xFF3B4560),
+    ).let {
+        // On bright glass the colours themselves have to be lighter to be read.
+        if (!p.light) it else it.copy(
+            accent = Color(0xFFA9D3FF), accent2 = Color(0xFFCFCBFF), blue = Color(0xFFA9D3FF), cyan = Color(0xFFA6ECFF),
+            green = Color(0xFF8CF5A8), yellow = Color(0xFFFFDB8A), red = Color(0xFFFFC2BC), magenta = Color(0xFFF3CBFF),
+        )
+    }
+    val GlassDark = LinuxPalette(
+        id = "glass-dark", title = "Glass · dark",
+        bg = Color(0xFF12151D), bg2 = Color(0xFF1A1E29),
+        surface = Color(0xFF1E222D), surfaceHi = Color(0xFF2B303E), border = Color(0xFF3B4254),
+        fg = Color(0xFFF5F5F7), dim = Color(0xFFA7ABB6),
+        accent = Color(0xFF409CFF), accent2 = Color(0xFF8E8CFF),
+        green = Color(0xFF32D158), yellow = Color(0xFFFFB340), red = Color(0xFFFF6961),
+        blue = Color(0xFF409CFF), magenta = Color(0xFFDA8FFF), cyan = Color(0xFF70D7FF),
+    )
     val Otter = LinuxPalette(
         id = "otter", title = "Otter (teal)",
         bg = Color(0xFF07131A), bg2 = Color(0xFF0B1F27),
@@ -150,7 +185,7 @@ object LinuxPalettes {
         blue = Color(0xFF4C9BFF), magenta = Color(0xFFC678DD), cyan = Color(0xFF4FD6E8),
     )
 
-    val all = listOf(Otter, Matrix, Amber, Nord, Dusk, ElementaryLight, ElementaryDark, Yaru, Kali)
+    val all = listOf(GlassLight, GlassDark, Otter, Matrix, Amber, Nord, Dusk, ElementaryLight, ElementaryDark, Yaru, Kali)
 
     /** Accepts ids and a few friendly aliases (`theme green`, `theme dracula`, …). */
     fun find(name: String): LinuxPalette? {

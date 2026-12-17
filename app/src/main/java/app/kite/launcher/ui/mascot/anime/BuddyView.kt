@@ -31,23 +31,31 @@ object BuddyKeys {
      * [app.kite.launcher.data.Keys.calmDefaults]. (Same key the old drawer buddy used, so the switch carries over.)
      */
     val drawerBuddyOff = booleanPreferencesKey("drip_drawer_buddy_off")
+    /** A [BuddyFeedback] name. */
+    val feedback = stringPreferencesKey("buddy_feedback")
 }
+
+/** What happens when you pull the drawer buddy or swing them round. */
+enum class BuddyFeedback(val label: String) { Sound("Sound and vibration"), Vibrate("Vibration only"), Off("Nothing") }
 
 /** The buddy switches, cached in memory so the drawer, the widget, setup and Settings agree instantly. */
 object BuddySettings {
     private val drawer = mutableStateOf(false)
     private val chosen = mutableStateOf(Buddy.Mika)
+    private val feel = mutableStateOf(BuddyFeedback.Sound)
     private var loaded = false
     private val io = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     val drawerBuddy: Boolean get() = drawer.value
     val buddy: Buddy get() = chosen.value
+    val feedback: BuddyFeedback get() = feel.value
 
     suspend fun load(context: Context) {
         val prefs = context.kite.prefs
         // Never switched: on for people who updated (they had it), off for calm-default installs.
         drawer.value = prefs.value(BuddyKeys.drawerBuddyOff)?.not() ?: !prefs.calmDefaults()
         chosen.value = prefs.value(BuddyKeys.buddy)?.let { n -> Buddy.entries.firstOrNull { it.name == n } } ?: Buddy.Mika
+        feel.value = prefs.value(BuddyKeys.feedback)?.let { n -> BuddyFeedback.entries.firstOrNull { it.name == n } } ?: BuddyFeedback.Sound
         loaded = true
     }
 
@@ -61,6 +69,12 @@ object BuddySettings {
         chosen.value = b
         val app = context.applicationContext
         io.launch { app.kite.prefs.put(BuddyKeys.buddy, b.name) }
+    }
+
+    fun setFeedback(context: Context, f: BuddyFeedback) {
+        feel.value = f
+        val app = context.applicationContext
+        io.launch { app.kite.prefs.put(BuddyKeys.feedback, f.name) }
     }
 
     internal val isLoaded: Boolean get() = loaded

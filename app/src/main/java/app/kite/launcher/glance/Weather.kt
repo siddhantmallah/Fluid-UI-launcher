@@ -26,6 +26,8 @@ data class Weather(
     val sunrise: Long? = null,
     val sunset: Long? = null,
     val hours: List<HourForecast> = emptyList(),
+    /** Tomorrow: low, high, weather code. */
+    val tomorrow: Triple<Int, Int, Int>? = null,
 )
 
 /**
@@ -49,7 +51,7 @@ object WeatherRepository {
             "https://api.open-meteo.com/v1/forecast?latitude=%.2f&longitude=%.2f" +
                 "&current=temperature_2m,apparent_temperature,weather_code,is_day" +
                 "&hourly=temperature_2m,weather_code,precipitation_probability" +
-                "&daily=temperature_2m_max,temperature_2m_min,sunrise,sunset" +
+                "&daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset" +
                 "&forecast_hours=12&forecast_days=2&timezone=auto&timeformat=unixtime&temperature_unit=%s",
             location.latitude, location.longitude, if (fahrenheit) "fahrenheit" else "celsius",
         )
@@ -95,6 +97,11 @@ object WeatherRepository {
                 sunrise = dailyLong("sunrise"),
                 sunset = dailyLong("sunset"),
                 hours = hours,
+                tomorrow = runCatching {
+                    val lo = daily!!.getJSONArray("temperature_2m_min").getDouble(1).roundToInt()
+                    val hi = daily.getJSONArray("temperature_2m_max").getDouble(1).roundToInt()
+                    Triple(lo, hi, daily.getJSONArray("weather_code").getInt(1))
+                }.getOrNull(),
             )
         }.getOrNull()?.also { cache = it } ?: cache
     }

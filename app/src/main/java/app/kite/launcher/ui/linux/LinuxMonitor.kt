@@ -83,12 +83,12 @@ private fun OverviewPanel(stats: State<SystemHistory>) {
         score >= 50 -> p.yellow
         else -> p.red
     }
-    LinuxPanel("htop · otter@fluid", trailing = "up ${SystemStats.formatDuration(s.uptimeMs)}") {
+    LinuxPanel(if (LocalDesktopStyle.current == DesktopStyle.Glass) "Health" else "htop · otter@fluid", trailing = "up ${SystemStats.formatDuration(s.uptimeMs)}") {
         Row(verticalAlignment = Alignment.CenterVertically) {
             RingGauge(score / 100f, scoreColor, Modifier.size(84.dp), stroke = 8.dp) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("$score", style = monoStyle(p.fg, 22.sp, bold = true))
-                    Text("health", style = monoStyle(p.dim, 9.sp))
+                    Text("$score", style = uiStyle(p.fg, 22.sp, bold = true))
+                    Text("health", style = uiStyle(p.dim, 9.sp))
                 }
             }
             Spacer(Modifier.width(14.dp))
@@ -117,8 +117,8 @@ private fun MiniStat(label: String, value: Float?, color: Color, modifier: Modif
         modifier.clip(RoundedCornerShape(12.dp)).background(p.bg.copy(alpha = 0.45f)).padding(8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text(label, style = monoStyle(p.dim, 9.sp, bold = true))
-        Text(value?.let { pct(it) } ?: "n/a", style = monoStyle(if (value == null) p.dim else color, 15.sp, bold = true))
+        Text(label, style = uiStyle(p.dim, 9.sp, bold = true))
+        Text(value?.let { pct(it) } ?: "n/a", style = uiStyle(if (value == null) p.dim else color, 15.sp, bold = true))
         Spacer(Modifier.height(4.dp))
         GlowBar(value ?: 0f, color, height = 4.dp)
     }
@@ -139,13 +139,13 @@ private fun CpuPanel(stats: State<SystemHistory>) {
     LinuxPanel("CPU · ${SystemStats.chipName()}", trailing = pct(s.cpu), trailingColor = p.heat(s.cpu)) {
         Box(Modifier.fillMaxWidth().height(112.dp)) {
             LiveGraph(h.cpu, s.time, p.accent, Modifier.fillMaxSize())
-            Text("100%", style = monoStyle(p.dim, 9.sp), modifier = Modifier.align(Alignment.TopStart))
-            Text("90s", style = monoStyle(p.dim, 9.sp), modifier = Modifier.align(Alignment.BottomStart))
+            Text("100%", style = uiStyle(p.dim, 9.sp), modifier = Modifier.align(Alignment.TopStart))
+            Text("90s", style = uiStyle(p.dim, 9.sp), modifier = Modifier.align(Alignment.BottomStart))
         }
         Spacer(Modifier.height(10.dp))
         val cores = s.cores
         if (cores.isEmpty()) {
-            Text("waiting for /sys/devices/system/cpu …", style = monoStyle(p.dim, 11.sp))
+            Text("waiting for /sys/devices/system/cpu …", style = uiStyle(p.dim, 11.sp))
         } else {
             val split = cores.size > 4
             val half = (cores.size + 1) / 2
@@ -160,7 +160,7 @@ private fun CpuPanel(stats: State<SystemHistory>) {
                 }
             }
             Spacer(Modifier.height(8.dp))
-            clusters(s).forEach { Text(it, style = monoStyle(p.dim, 10.sp)) }
+            clusters(s).forEach { Text(it, style = uiStyle(p.dim, 10.sp)) }
         }
     }
 }
@@ -189,9 +189,9 @@ private fun GpuPanel(stats: State<SystemHistory>) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(
                         if (gpu == null) "GPU load hidden by this phone" else "sampling…",
-                        style = monoStyle(p.dim, 11.sp, bold = true),
+                        style = uiStyle(p.dim, 11.sp, bold = true),
                     )
-                    Text("vendor GPU counters are not readable by apps", style = monoStyle(p.dim.copy(alpha = 0.7f), 9.sp))
+                    Text("vendor GPU counters are not readable by apps", style = uiStyle(p.dim.copy(alpha = 0.7f), 9.sp))
                 }
             }
         }
@@ -219,8 +219,8 @@ private fun LabeledBar(label: String, fraction: Float, color: Color, detail: Str
     val p = LocalLinux.current
     Column {
         Row(Modifier.fillMaxWidth()) {
-            Text(label, style = monoStyle(color, 11.sp, bold = true), modifier = Modifier.weight(1f))
-            Text(detail, style = monoStyle(p.dim, 10.sp), maxLines = 1)
+            Text(label, style = uiStyle(color, 11.sp, bold = true), modifier = Modifier.weight(1f))
+            Text(detail, style = uiStyle(p.dim, 10.sp), maxLines = 1)
         }
         Spacer(Modifier.height(4.dp))
         GlowBar(fraction, color, height = 8.dp)
@@ -236,12 +236,12 @@ private fun NetworkPanel(stats: State<SystemHistory>) {
         MirrorGraph(h.netRx, h.netTx, s.time, p.green, p.cyan, Modifier.fillMaxWidth().height(96.dp))
         Spacer(Modifier.height(8.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("▼ rx ${SystemStats.formatRate(s.netRxBps)}", style = monoStyle(p.green, 11.sp, bold = true))
-            Text("▲ tx ${SystemStats.formatRate(s.netTxBps)}", style = monoStyle(p.cyan, 11.sp, bold = true))
+            Text("▼ rx ${SystemStats.formatRate(s.netRxBps)}", style = uiStyle(p.green, 11.sp, bold = true))
+            Text("▲ tx ${SystemStats.formatRate(s.netTxBps)}", style = uiStyle(p.cyan, 11.sp, bold = true))
         }
         val peakRx = h.netRx.maxOrNull() ?: 0L
         val peakTx = h.netTx.maxOrNull() ?: 0L
-        Text("peak 90s  rx ${SystemStats.formatRate(peakRx)} · tx ${SystemStats.formatRate(peakTx)}", style = monoStyle(p.dim, 10.sp))
+        Text("peak 90s  rx ${SystemStats.formatRate(peakRx)} · tx ${SystemStats.formatRate(peakTx)}", style = uiStyle(p.dim, 10.sp))
     }
 }
 
@@ -258,7 +258,7 @@ private fun ThermalPanel(stats: State<SystemHistory>) {
             Spacer(Modifier.height(8.dp))
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("status", style = monoStyle(p.dim, 11.sp), modifier = Modifier.weight(1f))
+            Text("status", style = uiStyle(p.dim, 11.sp), modifier = Modifier.weight(1f))
             Pill(s.thermalLabel.uppercase(), thermalColor(p, s.thermalStatus))
         }
         Spacer(Modifier.height(6.dp))
@@ -284,7 +284,7 @@ private fun BatteryPanel(stats: State<SystemHistory>) {
     LinuxPanel("Power · acpi", trailing = if (b.charging) "⚡ charging" else "discharging", trailingColor = if (b.charging) p.green else p.dim) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             RingGauge(b.percent / 100f, color, Modifier.size(84.dp), stroke = 8.dp) {
-                Text("${b.percent}%", style = monoStyle(p.fg, 18.sp, bold = true), textAlign = TextAlign.Center)
+                Text("${b.percent}%", style = uiStyle(p.fg, 18.sp, bold = true), textAlign = TextAlign.Center)
             }
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {

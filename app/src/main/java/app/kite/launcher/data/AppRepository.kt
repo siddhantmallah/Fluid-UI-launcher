@@ -77,8 +77,10 @@ data class IconStyle(
     /** Android 16: make themed icons for apps that don't ship one. */
     val themeAll: Boolean = false,
     val look: IconLook = IconLook.Original,
-    /** Put icons on dark tiles (Icon style -> Dark, or Match theme at night). */
-    val dark: Boolean = false,
+    /** Light, dark, clear or tinted tiles (Icon tone in Settings). */
+    val finish: IconFinish = IconFinish.Light,
+    /** The colour for tinted tiles; 0 otherwise. */
+    val tint: Int = 0,
 )
 
 /**
@@ -440,7 +442,7 @@ class AppRepository(private val context: Context) {
         "$key|${stampOf(app.info)}|${context.resources.displayMetrics.densityDpi}"
 
     private fun iconKey(app: AppEntry, sizePx: Int, style: IconStyle, override: String?) =
-        "${app.key}|$sizePx|${if (style.themed) "${style.background}:${style.foreground}:${style.themeAll}" else "n"}|${style.pack}|${style.shape}|${style.look}|${style.dark}|$override"
+        "${app.key}|$sizePx|${if (style.themed) "${style.background}:${style.foreground}:${style.themeAll}" else "n"}|${style.pack}|${style.shape}|${style.look}|${style.finish}:${style.tint}|${IconLooks.VERSION}|$override"
 
     /** Folder that holds photos people picked as app icons. */
     val customIconDir: java.io.File get() = java.io.File(context.filesDir, "icons").apply { mkdirs() }
@@ -475,7 +477,7 @@ class AppRepository(private val context: Context) {
                 ?: drawable
         }
         // Icon pack icons keep their own art unless you picked a built-in style.
-        if (packed == null || look != IconLook.Original) drawable = IconLooks.render(drawable, look, style.shape, style.dark, sizePx)
+        if (packed == null || look != IconLook.Original) drawable = IconLooks.render(drawable, look, style.shape, style.finish, style.tint, sizePx)
         if (app.user != Process.myUserHandle()) drawable = pm.getUserBadgedIcon(drawable, app.user)
         return drawable.toBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888).asImageBitmap()
     }

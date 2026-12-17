@@ -236,17 +236,23 @@ fun BoxScope.Popover(
     origin: TransformOrigin,
     top: Dp = 54.dp,
     start: Dp = 10.dp,
+    /** The content brings its own glass: no panel around it. */
+    bare: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val shape = panelShape()
     val lightShadow = LocalDesktopStyle.current == DesktopStyle.Elementary
     AnimatedVisibility(
         visible,
-        modifier = Modifier.align(alignment).statusBarsPadding().padding(top = top, start = start, end = 10.dp),
+        modifier = Modifier.align(alignment).statusBarsPadding().padding(top = top, start = if (bare) 0.dp else start, end = if (bare) 0.dp else 10.dp),
         enter = fadeIn() + scaleIn(initialScale = 0.9f, transformOrigin = origin) + slideInVertically { -it / 12 },
         exit = fadeOut() + scaleOut(targetScale = 0.94f, transformOrigin = origin) + slideOutVertically { -it / 16 },
     ) {
-        Box(
+        if (bare) {
+            content()
+        } else if (LocalDesktopStyle.current == DesktopStyle.Glass) {
+            Box(Modifier.widthIn(max = 340.dp).sheetGlass(shape).clickable(noRipple, indication = null) {}.padding(14.dp)) { content() }
+        } else Box(
             Modifier.widthIn(max = 340.dp)
                 .then(if (lightShadow) Modifier.shadow(10.dp, shape, ambientColor = Color.Black.copy(alpha = 0.3f), spotColor = Color.Black.copy(alpha = 0.35f)) else Modifier)
                 .clip(shape)
@@ -290,6 +296,15 @@ private fun StylePreview(style: DesktopStyle, modifier: Modifier = Modifier) {
                     Offset(size.width * (0.3f + i * 0.1f), bar * 0.2f), androidx.compose.ui.geometry.Size(size.width * 0.07f, bar * 0.6f),
                 )
             }
+            DesktopStyle.Glass -> {
+                drawRect(Brush.linearGradient(listOf(Color(0xFF35598C), Color(0xFF8FA9D2), Color(0xFFB77F92))))
+                val white = Color.White.copy(alpha = 0.38f)
+                val card = androidx.compose.ui.geometry.Size(size.width * 0.36f, size.height * 0.34f)
+                val round = androidx.compose.ui.geometry.CornerRadius(5f)
+                drawRoundRect(white, Offset(size.width * 0.1f, size.height * 0.16f), card, round)
+                drawRoundRect(white, Offset(size.width * 0.54f, size.height * 0.16f), card, round)
+                drawRoundRect(white, Offset(size.width * 0.2f, size.height * 0.74f), androidx.compose.ui.geometry.Size(size.width * 0.6f, size.height * 0.18f), round)
+            }
             DesktopStyle.Fluid -> {
                 drawRoundRect(pal.surfaceHi, Offset(size.width * 0.05f, size.height * 0.05f), androidx.compose.ui.geometry.Size(size.width * 0.9f, bar), androidx.compose.ui.geometry.CornerRadius(3f))
                 drawRoundRect(pal.surfaceHi, Offset(size.width * 0.15f, size.height * 0.76f), androidx.compose.ui.geometry.Size(size.width * 0.7f, size.height * 0.17f), androidx.compose.ui.geometry.CornerRadius(4f))
@@ -302,10 +317,10 @@ private fun StylePreview(style: DesktopStyle, modifier: Modifier = Modifier) {
 /** Desktop style picker (2 × 2) followed by palette swatches; used in the system menu. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ThemePicker(onStyle: (DesktopStyle) -> Unit, onTheme: (LinuxPalette) -> Unit) {
+internal fun ThemePicker(onStyle: (DesktopStyle) -> Unit, onTheme: (LinuxPalette) -> Unit) {
     val p = LocalLinux.current
     val current = LocalDesktopStyle.current
-    Text("desktop style", style = uiStyle(p.dim, 10.sp, bold = true))
+    Text("Desktop style", style = uiStyle(p.dim, 10.sp, bold = true))
     Spacer(Modifier.height(6.dp))
     DesktopStyle.entries.chunked(2).forEach { pair ->
         Row(Modifier.padding(bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -323,10 +338,11 @@ private fun ThemePicker(onStyle: (DesktopStyle) -> Unit, onTheme: (LinuxPalette)
                     Text(st.title, style = uiStyle(if (selected) p.accent else p.fg, 10.5.sp, bold = selected), maxLines = 2)
                 }
             }
+            if (pair.size == 1) Spacer(Modifier.weight(1f))
         }
     }
     Spacer(Modifier.height(4.dp))
-    Text("colours", style = uiStyle(p.dim, 10.sp, bold = true))
+    Text("Colours", style = uiStyle(p.dim, 10.sp, bold = true))
     Spacer(Modifier.height(6.dp))
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         LinuxPalettes.all.forEach { pal ->
@@ -418,7 +434,7 @@ private fun MenuButton(icon: ImageVector, label: String, modifier: Modifier, onC
     ) {
         Icon(icon, null, tint = p.accent, modifier = Modifier.size(18.dp))
         Spacer(Modifier.width(8.dp))
-        Text(label, style = monoStyle(p.fg, 12.sp, bold = true), maxLines = 1)
+        Text(label, style = uiStyle(p.fg, 12.sp, bold = true), maxLines = 1)
     }
 }
 
@@ -431,14 +447,14 @@ fun CalendarMenu(onNotifications: () -> Unit) {
     val offset = first.dayOfWeek.value % 7
     val days = first.lengthOfMonth()
     Column(Modifier.width(300.dp)) {
-        Text(today.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.getDefault()), style = monoStyle(p.dim, 11.sp, bold = true))
+        Text(today.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.getDefault()), style = uiStyle(p.dim, 11.sp, bold = true))
         Text(
             "${today.dayOfMonth} ${today.month.getDisplayName(TextStyle.FULL, Locale.getDefault())} ${today.year}",
-            style = monoStyle(p.fg, 18.sp, bold = true),
+            style = uiStyle(p.fg, 18.sp, bold = true),
         )
         Spacer(Modifier.height(10.dp))
         val headers = listOf("Su", "Mo", "Tu", "We", "Th", "Fr", "Sa")
-        Row { headers.forEach { Text(it, style = monoStyle(p.dim, 11.sp, bold = true), modifier = Modifier.weight(1f), textAlign = TextAlign.Center) } }
+        Row { headers.forEach { Text(it, style = uiStyle(p.dim, 11.sp, bold = true), modifier = Modifier.weight(1f), textAlign = TextAlign.Center) } }
         var day = 1 - offset
         while (day <= days) {
             Row(Modifier.padding(vertical = 2.dp)) {
@@ -448,7 +464,7 @@ fun CalendarMenu(onNotifications: () -> Unit) {
                     Box(Modifier.weight(1f).height(30.dp), contentAlignment = Alignment.Center) {
                         if (d in 1..days) {
                             if (isToday) Box(Modifier.size(28.dp).clip(CircleShape).background(p.accent))
-                            Text("$d", style = monoStyle(if (isToday) p.bg else if (c == 0 || c == 6) p.dim else p.fg, 12.sp, bold = isToday))
+                            Text("$d", style = uiStyle(if (isToday) p.bg else if (c == 0 || c == 6) p.dim else p.fg, 12.sp, bold = isToday))
                         }
                     }
                 }

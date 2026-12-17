@@ -153,6 +153,28 @@ data class HomeLayout(
 
     fun update(id: Long, transform: (HomeItem) -> HomeItem) = copy(items = items.map { if (it.id == id) transform(it) else it })
 
+    /**
+     * Edits the layout as it looks on screen. The items in [hidden] aren't drawn right now (an app in a locked
+     * Secure Folder, a paused work profile, an archived app), so they mustn't hold a cell that looks empty: [edit]
+     * doesn't see them, and afterwards each goes back where it was, or to the nearest free spot if that's taken.
+     */
+    fun editVisible(hidden: Set<Long>, cols: Int, rows: Int, edit: (HomeLayout) -> HomeLayout): HomeLayout {
+        val aside = items.filter { it.id in hidden }
+        if (aside.isEmpty()) return edit(this)
+        val shown = copy(items = items - aside.toSet())
+        val edited = edit(shown)
+        if (edited == shown) return this
+        var out = edited
+        for (item in aside) {
+            val id = if (out.items.any { it.id == item.id }) maxOf(out.items.maxOf { it.id }, aside.maxOf { it.id }) + 1 else item.id
+            val spot = if (out.fits(item.x, item.y, item.w, item.h, cols, rows, page = item.page)) Spot(item.page, item.x, item.y)
+            else out.nearestSpot(item.w, item.h, cols, rows, item.x, item.y, page = item.page)?.let { Spot(item.page, it.first, it.second) }
+                ?: out.firstSpotAnyPage(item.w, item.h, cols, rows) ?: Spot(out.pageCount, 0, 0)
+            out = out.copy(items = out.items + item.copy(id = id, x = spot.x, y = spot.y, page = spot.page))
+        }
+        return out
+    }
+
     fun remove(id: Long) = copy(items = items.filterNot { it.id == id })
 
     /** Every app widget id in use, including the ones inside stacks. */

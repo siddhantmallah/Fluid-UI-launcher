@@ -165,6 +165,13 @@ fun SearchScreen(
         value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { aiQuickAction(context, intent, apps, settings, onLaunch) }
     }
 
+    // The icon rows come a frame after the page itself, so neither holds up the opening animation.
+    var rowsIn by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        androidx.compose.runtime.withFrameNanos { }
+        rowsIn = true
+    }
+
     LaunchedEffect(Unit) {
         delay(60)
         focus.requestFocus()
@@ -228,7 +235,7 @@ fun SearchScreen(
                 if (q.isEmpty()) {
                     if (settings.showSuggestions && suggestions.isNotEmpty()) {
                         item { SectionTitle("Frequently used") }
-                        item { AppRows(suggestions.take(columns * 2), columns, settings, onLaunch, onAppLongPress) }
+                        if (rowsIn) item { AppRows(suggestions.take(columns * 2), columns, settings, onLaunch, onAppLongPress) }
                     } else {
                         item {
                             Text(

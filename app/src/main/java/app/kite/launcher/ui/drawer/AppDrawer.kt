@@ -3,7 +3,6 @@ package app.kite.launcher.ui.drawer
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.border
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.drawWithContent
 import app.kite.launcher.ui.fluid.liquidGlass
 import androidx.compose.foundation.layout.ime
 import androidx.compose.ui.focus.onFocusChanged
@@ -25,13 +24,14 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -72,10 +72,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -106,6 +109,7 @@ import app.kite.launcher.data.ProfileKind
 import app.kite.launcher.data.Settings
 import app.kite.launcher.search.Matcher
 import app.kite.launcher.ui.components.AppTile
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
 @Composable
@@ -125,58 +129,46 @@ fun AppDrawer(
     /** Focus at work: hide distracting apps unless you search for them. */
     hideDistracting: Boolean = false,
     onOpenGroup: (DrawerGroup, Rect?) -> Unit,
+    /** How much of the apps an open group or menu hides, 0..1; the drawer's own glass stays. */
+    covered: () -> Float = { 0f },
     panelAlpha: Float,
     onAppDragStart: (AppItem, Offset, Size) -> Unit,
     onAppDrag: (Offset) -> Unit,
     onAppDragEnd: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val visible by remember { derivedStateOf { controller.progress > 0f } }
+    // Everything that changes as the drawer moves or the list scrolls is watched in effects or read while drawing, not
+    // here: reading it here recomposed every tile on screen as the drawer landed, closed or began to scroll.
     var query by remember { mutableStateOf("") }
     var selected by remember { mutableStateOf(defaultTab) }
     val gridState = rememberLazyGridState()
+    // Suggestions and groups can arrive a moment after the first open; the list must not stay parked below them.
+    var moved by remember { mutableStateOf(false) }
+    LaunchedEffect(gridState) { gridState.interactionSource.interactions.collect { if (it is DragInteraction.Start) moved = true } }
     val focusManager = LocalFocusManager.current
     var searchFocused by remember { mutableStateOf(false) }
-    // The search pill floats at the bottom and gets out of the way while you scroll (either direction),
-    // coming back a moment after the list settles. It stays put while you're typing in it.
-    var pillShown by remember { mutableStateOf(true) }
-    val scrolling = gridState.isScrollInProgress
-    LaunchedEffect(scrolling, searchFocused) {
-        if (scrolling && !searchFocused) {
-            pillShown = false
-        } else {
-            if (!searchFocused) kotlinx.coroutines.delay(450)
-            pillShown = true
-        }
-    }
-    val pillProgress by androidx.compose.animation.core.animateFloatAsState(
-        if (pillShown) 1f else 0f,
-        androidx.compose.animation.core.spring(dampingRatio = 0.72f, stiffness = 380f),
-        label = "searchPill",
-    )
-    // The fade under the pill needs the grid drawn into its own full-screen buffer. Only pay for that once the
-    // drawer has landed and the pill is up: while the drawer slides or the grid scrolls, it is skipped.
-    val landed by remember { derivedStateOf { controller.progress >= 0.999f } }
-    val edgeFade by androidx.compose.animation.core.animateFloatAsState(
-        if (landed) 1f else 0f,
-        androidx.compose.animation.core.tween(200),
-        label = "edgeFade",
-    )
+    // The search pill always stays at the bottom: it used to hide while the list moved and only came back once it had
+    // stopped, which in practice meant scrolling to the very end to reach it.
+    val landed = remember { derivedStateOf { controller.progress >= 0.999f } }
     val scope = rememberCoroutineScope()
 
     // Start fresh every time the drawer closes (but not while an app is being dragged out of it).
-    LaunchedEffect(visible, dragging) {
-        if (!visible && !dragging) {
+    val draggingNow by rememberUpdatedState(dragging)
+    val firstTab by rememberUpdatedState(defaultTab)
+    LaunchedEffect(Unit) {
+        snapshotFlow { controller.progress <= 0f && !draggingNow }.collectLatest { closed ->
+            if (!closed) return@collectLatest
             query = ""
-            selected = defaultTab
+            selected = firstTab
             focusManager.clearFocus()
+            moved = false
             gridState.scrollToItem(0)
         }
     }
 
     // New results start from the top: clearing a search used to leave the full list scrolled to where the
     // results had been.
-    LaunchedEffect(query.isBlank(), query.trim()) { if (visible) gridState.scrollToItem(0) }
+    LaunchedEffect(query.isBlank(), query.trim()) { if (controller.progress > 0f) gridState.scrollToItem(0) }
 
     val profile = profiles.firstOrNull { it.kind == selected }
     val locked = profile != null && profile.quiet && profile.kind == ProfileKind.Private
@@ -200,6 +192,7 @@ fun AppDrawer(
         }
     }
     val groupRow = if (query.isBlank() && selected == ProfileKind.Personal && !categorized) groups else emptyList()
+    LaunchedEffect(topRow.isEmpty(), groupRow.isEmpty()) { if (!moved) gridState.scrollToItem(0) }
     val offset = (if (topRow.isEmpty()) 0 else topRow.size + 1) + (if (groupRow.isEmpty()) 0 else 1)
     val letterIndex = remember(shown, query, offset, categorized) {
         if (query.isNotBlank() || categorized) emptyMap()
@@ -222,11 +215,19 @@ fun AppDrawer(
 
     val fluid = LocalFluid.current
     val gridSpot = remember { GridSpot() }
+    with(androidx.compose.ui.platform.LocalDensity.current) {
+        gridSpot.fadeFrom = (navBottom + 138.dp).toPx()
+        gridSpot.fadeTo = (navBottom + 66.dp).toPx()
+    }
     val edgeDepth = with(LocalDensity.current) { 64.dp.toPx() }
     val cornerPx = with(LocalDensity.current) { 28.dp.toPx() }
     val buddy = app.kite.launcher.ui.mascot.anime.rememberDrawerBuddy()
     val panelColor = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = panelAlpha)
     val liquid = remember { LiquidEdge() }
+    // The keyboard, but only while the drawer is open: typing in search used to lay the hidden drawer out again too,
+    // three or four times as the keyboard slid in.
+    val ime = WindowInsets.ime
+    val keyboard = remember(ime) { WindowInsetsWhile(ime) { landed.value } }
     Surface(
         modifier = modifier
             .fillMaxSize()
@@ -246,7 +247,10 @@ fun AppDrawer(
                                 cornerRadius = androidx.compose.ui.geometry.CornerRadius(cornerPx),
                             )
                         } else {
-                            drawPath(liquid.edge(size.width, size.height, p, sag, edgeDepth), panelColor)
+                            // The drawer sits on whole pixels (see its layer), so the two pieces meet without a seam.
+                            val cut = kotlin.math.ceil(sag) + 1f
+                            drawPath(liquid.edge(size.width, cut, p, sag, edgeDepth), panelColor)
+                            drawRect(panelColor, topLeft = Offset(0f, cut), size = Size(size.width, size.height - cut))
                         }
                     }
                 } else {
@@ -258,15 +262,7 @@ fun AppDrawer(
     ) {
         // Fluid: frosted glass over the blurred wallpaper, with a slow colour wash. The wash is a plain rectangle, so
         // it only comes in as the liquid edge settles flat; mid-swipe it showed as a hard-edged box beside the edge.
-        if (fluid && visible) {
-            AuroraBackdrop(
-                Modifier.graphicsLayer {
-                    alpha = ((controller.progress - 0.85f) / 0.15f).coerceIn(0f, 1f)
-                    compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
-                },
-                strength = 0.22f,
-            )
-        }
+        if (fluid) DrawerWash(controller)
         Column(
             Modifier
                 .fillMaxSize()
@@ -277,13 +273,15 @@ fun AppDrawer(
                         Modifier.graphicsLayer {
                             val p = controller.progress.coerceIn(0f, 1f)
                             translationY = 4f * p * (1f - p) * edgeDepth
+                            alpha = 1f - covered()
+                            compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
                         }
                     } else {
                         Modifier
                     },
                 )
                 .nestedScroll(controller.nestedScroll)
-                .imePadding(),
+                .windowInsetsPadding(keyboard),
         ) {
             Column(
                 Modifier
@@ -331,34 +329,7 @@ fun AppDrawer(
                     contentPadding = PaddingValues(start = if (bookFold) 24.dp else 8.dp, end = 24.dp, top = 4.dp, bottom = navBottom + 130.dp),
                     modifier = Modifier
                         .fillMaxSize()
-                        .onPlaced { gridSpot.coords = it }
-                        // Icons melt away at the bottom edge so the clear glass pill sits on a calm backdrop
-                        // (like the home bar on the wallpaper); the fade leaves with the pill while scrolling.
-                        .graphicsLayer {
-                            compositingStrategy = if (pillProgress * edgeFade > 0.01f) {
-                                androidx.compose.ui.graphics.CompositingStrategy.Offscreen
-                            } else {
-                                androidx.compose.ui.graphics.CompositingStrategy.Auto
-                            }
-                        }
-                        .drawWithContent {
-                            drawContent()
-                            // Same test as the layer above: without the offscreen buffer, DstIn would cut through the panel.
-                            val strength = (pillProgress * edgeFade).coerceIn(0f, 1f).takeIf { it > 0.01f } ?: 0f
-                            if (strength > 0f) {
-                                val fadeTop = size.height - (navBottom + 140.dp).toPx()
-                                val fadeEnd = size.height - (navBottom + 62.dp).toPx()
-                                drawRect(
-                                    androidx.compose.ui.graphics.Brush.verticalGradient(
-                                        0f to androidx.compose.ui.graphics.Color.Black,
-                                        1f to androidx.compose.ui.graphics.Color.Black.copy(alpha = 1f - strength),
-                                        startY = fadeTop,
-                                        endY = fadeEnd,
-                                    ),
-                                    blendMode = androidx.compose.ui.graphics.BlendMode.DstIn,
-                                )
-                            }
-                        },
+                        .onPlaced { gridSpot.coords = it },
                 ) {
                     if (topRow.isNotEmpty()) {
                         items(topRow, key = { "suggested:" + it.key }) { app ->
@@ -427,15 +398,6 @@ fun AppDrawer(
                             val lift = (navBottom + 4.dp).roundToPx() - imeInsets.getBottom(this)
                             androidx.compose.ui.unit.IntOffset(0, -lift.coerceAtLeast(0))
                         }
-                        .graphicsLayer {
-                            // Slide down and shrink away like a drop sinking; spring back up.
-                            val p = pillProgress
-                            translationY = (1f - p) * (size.height + (navBottom + 38.dp).toPx())
-                            val sc = 0.86f + 0.14f * p
-                            scaleX = sc
-                            scaleY = sc
-                            alpha = p.coerceIn(0f, 1f)
-                        }
                         // Sized by the pill's own width animation (below it in the chain), so it stays a round glow.
                         .then(
                             if (fluid) {
@@ -452,7 +414,7 @@ fun AppDrawer(
                     FastScroller(
                         fluid = fluid,
                         letters = letterIndex.keys.toList(),
-                        onLetter = { letter -> letterIndex[letter]?.let { scope.launch { gridState.scrollToItem(it) } } },
+                        onLetter = { letter -> moved = true; letterIndex[letter]?.let { scope.launch { gridState.scrollToItem(it) } } },
                         modifier = Modifier
                             .align(Alignment.CenterEnd)
                             .padding(bottom = navBottom),
@@ -461,6 +423,30 @@ fun AppDrawer(
             }
         }
     }
+}
+
+/** The drawer's slow colour wash; its own composable, so showing and hiding it recomposes nothing else. */
+@Composable
+private fun DrawerWash(controller: DrawerController) {
+    val visible by remember { derivedStateOf { controller.progress > 0f } }
+    if (!visible) return
+    AuroraBackdrop(
+        Modifier.graphicsLayer {
+            alpha = ((controller.progress - 0.85f) / 0.15f).coerceIn(0f, 1f)
+            compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
+        },
+        strength = 0.22f,
+    )
+}
+
+/** [insets] while [on], nothing otherwise. Read while measuring. */
+private class WindowInsetsWhile(private val insets: WindowInsets, private val on: () -> Boolean) : WindowInsets {
+    override fun getLeft(density: androidx.compose.ui.unit.Density, layoutDirection: androidx.compose.ui.unit.LayoutDirection) =
+        if (on()) insets.getLeft(density, layoutDirection) else 0
+    override fun getTop(density: androidx.compose.ui.unit.Density) = if (on()) insets.getTop(density) else 0
+    override fun getRight(density: androidx.compose.ui.unit.Density, layoutDirection: androidx.compose.ui.unit.LayoutDirection) =
+        if (on()) insets.getRight(density, layoutDirection) else 0
+    override fun getBottom(density: androidx.compose.ui.unit.Density) = if (on()) insets.getBottom(density) else 0
 }
 
 private fun sectionLetter(label: String): Char {
@@ -796,6 +782,10 @@ private fun FastScroller(letters: List<Char>, onLetter: (Char) -> Unit, modifier
 /** Where the drawer grid is, so each tile can tell how far down it sits. Not state: read only while drawing. */
 private class GridSpot {
     var coords: LayoutCoordinates? = null
+
+    /** Rows fade out between these two distances from the bottom of the grid (px): just above, and behind, the search pill. */
+    var fadeFrom = 0f
+    var fadeTo = 0f
 }
 
 /**
@@ -804,29 +794,35 @@ private class GridSpot {
  */
 @Composable
 private fun Modifier.liquidRow(controller: DrawerController, grid: GridSpot, fluid: Boolean): Modifier {
-    if (!fluid) return this
     val spot = remember { floatArrayOf(0f) }
+    // Rows melt away as they reach the search pill. One alpha per row: fading the pixels themselves needed the bottom of
+    // the list drawn twice and through a buffer on every frame of a scroll.
+    val melt = remember { mutableFloatStateOf(1f) }
     return this
         .onPlaced { c ->
             val g = grid.coords
             if (g != null && g.isAttached && c.isAttached) {
                 val y = g.localPositionOf(c, Offset.Zero).y
                 spot[0] = (y / g.size.height.coerceAtLeast(1)).coerceIn(0f, 1f)
+                val left = g.size.height - (y + c.size.height / 2f)
+                melt.floatValue = ((left - grid.fadeTo) / (grid.fadeFrom - grid.fadeTo).coerceAtLeast(1f)).coerceIn(0f, 1f)
             }
         }
         .graphicsLayer {
+            // Icon and label don't overlap, so fading each draw call matches fading the row, without a buffer per row.
+            compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
+            val fade = melt.floatValue
             val p = controller.progress
-            if (p >= 1f || p <= 0f) return@graphicsLayer
+            if (!fluid || p >= 1f || p <= 0f) {
+                alpha = fade
+                return@graphicsLayer
+            }
             val lag = 0.32f * (1f - spot[0])
             val local = ((p - lag) / (1f - lag)).coerceIn(0f, 1f)
             val eased = 1f - (1f - local) * (1f - local)
             translationY = (1f - eased) * 110.dp.toPx() * (1.2f - spot[0])
-            alpha = (0.25f + 0.75f * eased)
-            // Icon and label don't overlap, so fading each draw call matches fading the row, without a buffer per row.
-            compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
-            val sc = 0.9f + 0.1f * eased
-            scaleX = sc
-            scaleY = sc
+            alpha = (0.25f + 0.75f * eased) * fade
+            // No scaling: text drawn at a new size every frame is re-rasterised every frame.
         }
 }
 

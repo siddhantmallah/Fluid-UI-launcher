@@ -74,6 +74,7 @@ fun LinuxPanel(
             .clip(shape)
             .background(p.surface.copy(alpha = if (p.light) 0.96f else 0.92f))
             .border(1.dp, p.border.copy(alpha = if (p.light) 0.6f else 0.5f), shape)
+        DesktopStyle.Glass -> Modifier.glass(shape)
         // Ubuntu: flat charcoal cards.
         DesktopStyle.Ubuntu -> Modifier
             .clip(shape)
@@ -226,6 +227,19 @@ fun MirrorGraph(rx: List<Long>, tx: List<Long>, stamp: Long, rxColor: Color, txC
 fun HtopMeter(label: String, load: Float, text: String, modifier: Modifier = Modifier, labelWidth: Dp = 22.dp) {
     val p = LocalLinux.current
     val anim by animateFloatAsState(load.coerceIn(0f, 1f), tween(240), label = "meter")
+    if (LocalDesktopStyle.current == DesktopStyle.Glass) {
+        // A plain rounded bar instead of the terminal-style [||||  ].
+        Row(modifier.height(22.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(label, style = uiStyle(p.dim, 12.sp, bold = true), modifier = Modifier.width(labelWidth), maxLines = 1)
+            Canvas(Modifier.weight(1f).height(6.dp)) {
+                val r = CornerRadius(size.height / 2f)
+                drawRoundRect(p.fg.copy(alpha = 0.10f), cornerRadius = r)
+                if (anim > 0.01f) drawRoundRect(p.accent, size = Size(maxOf(size.height, size.width * anim), size.height), cornerRadius = r)
+            }
+            Text(text, style = uiStyle(p.fg, 12.sp), modifier = Modifier.width(38.dp), maxLines = 1, textAlign = androidx.compose.ui.text.style.TextAlign.End)
+        }
+        return
+    }
     Row(modifier.height(18.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(label, style = monoStyle(p.accent2, 11.sp, bold = true), modifier = Modifier.width(labelWidth), maxLines = 1)
         Text("[", style = monoStyle(p.dim, 11.sp))
@@ -303,7 +317,7 @@ fun RingGauge(fraction: Float, color: Color, modifier: Modifier = Modifier, stro
 fun Pill(text: String, color: Color, modifier: Modifier = Modifier) {
     Text(
         text,
-        style = monoStyle(color, 10.sp, bold = true),
+        style = uiStyle(color, 10.sp, bold = true),
         maxLines = 1,
         modifier = modifier.clip(RoundedCornerShape(50)).background(color.copy(alpha = 0.14f))
             .border(1.dp, color.copy(alpha = 0.35f), RoundedCornerShape(50)).padding(horizontal = 8.dp, vertical = 2.dp),
@@ -315,9 +329,9 @@ fun Pill(text: String, color: Color, modifier: Modifier = Modifier) {
 fun StatRow(key: String, value: String, valueColor: Color? = null, modifier: Modifier = Modifier) {
     val p = LocalLinux.current
     Row(modifier.fillMaxWidth().padding(vertical = 1.5.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-        Text(key, style = monoStyle(p.dim, 11.sp), maxLines = 1)
+        Text(key, style = uiStyle(p.dim, 11.sp), maxLines = 1)
         Spacer(Modifier.width(8.dp))
-        Text(value, style = monoStyle(valueColor ?: p.fg, 11.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(value, style = uiStyle(valueColor ?: p.fg, 11.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 

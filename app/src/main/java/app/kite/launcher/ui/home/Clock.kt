@@ -28,6 +28,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -120,6 +122,9 @@ fun ClockWidget(color: Color, shadow: Shadow?, style: ClockStyle = ClockStyle.Mo
     BoxWithConstraints(
         modifier
             .fillMaxSize()
+            // Kept as a picture: digits this big are drawn as shapes with a blurred shadow, which was redone on every frame of a
+            // page swipe. Now only when the minute changes.
+            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
             .clickable(noRipple, null, enabled = interactive) { SystemActions.openClock(context) }
             .padding(horizontal = 8.dp),
         contentAlignment = Alignment.Center,

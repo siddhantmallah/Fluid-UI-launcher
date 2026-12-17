@@ -27,6 +27,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.composed
 import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
@@ -36,6 +37,7 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.dp
 import kotlin.math.cos
 import kotlin.math.sin
@@ -55,6 +57,31 @@ object LongPressAnchor {
 object HomePressPoint {
     @Volatile var last: Offset? = null
 }
+
+/**
+ * Glass that floats over the launcher: an open folder, or a long-press menu. What's behind it fades into the blurred
+ * wallpaper as it opens, so the panel can be a thin veil with nothing sharp showing through. [soft] says whether the
+ * wallpaper really is blurred; without that (battery saver, older Android) panels stay solid and nothing fades.
+ */
+@androidx.compose.runtime.Stable
+class FloatingGlass {
+    /** How far the open long-press menu has grown, 0..1. */
+    val menu = Animatable(0f)
+    var soft by androidx.compose.runtime.mutableStateOf(false)
+
+    /** The panel's colour: see-through over a blurred wallpaper, solid otherwise. */
+    fun veil(dark: Boolean, solid: Color): Color = when {
+        !soft -> solid.copy(alpha = 0.97f)
+        FluidSensors.bright -> solid.copy(alpha = 0.88f) // direct sunlight: more solid, still readable
+        dark -> Color(0xFF434957).copy(alpha = 0.5f)
+        else -> Color(0xFFF5F6FA).copy(alpha = 0.64f)
+    }
+
+    /** How dark the rest of the screen gets behind it. White words need it darker than black ones do. */
+    fun dim(dark: Boolean, solid: Float): Float = if (!soft) solid else if (dark) 0.42f else 0.12f
+}
+
+val LocalFloatingGlass = androidx.compose.runtime.staticCompositionLocalOf { FloatingGlass() }
 
 /** Liquid Glass setting: when [on], glass surfaces get clearer and brighter-rimmed as [amount] (0..1) rises. */
 data class GlassLook(val on: Boolean = false, val amount: Float = 0.6f) {
@@ -86,40 +113,25 @@ fun Modifier.liquidGlass(
             // Real glass: what's behind, bent at the edges, blurred and lit.
             lensGlass(shape, tint, fill, rim, glass, backdrop, shadow)
         } else {
-            glassLayers(shape, tint, (fill * glass.fillScale).coerceIn(0f, 1f), (rim * glass.rimScale).coerceIn(0f, 1f), glass.on)
+            glassLayers(shape, tint, (fill * glass.fillScale).coerceIn(0f, 1f), (rim * glass.rimScale).coerceIn(0f, 1f))
         }
     }
 
 /**
  * Glass where the backdrop can't be seen (another window, older Android): a clear body with Apple's lighting —
- * a hairline rim that catches the light on the top-left and bottom-right edges, an inner glow along the bevel
- * and a soft sheen — instead of a milky fill.
+ * a hairline rim that catches the light along the top and bottom, and a breath of sheen — instead of a milky fill.
  */
-private fun Modifier.glassLayers(shape: Shape, tint: Color, fill: Float, rim: Float, bevel: Boolean): Modifier =
+private fun Modifier.glassLayers(shape: Shape, tint: Color, fill: Float, rim: Float): Modifier =
     this
         .clip(shape)
         .background(Brush.verticalGradient(listOf(tint.copy(alpha = (fill * 1.15f).coerceAtMost(1f)), tint.copy(alpha = fill * 0.7f))), shape)
         .drawWithCache {
             // Shapes and brushes built once per size; only the tilt-driven sheen moves per frame.
             val o = shape.createOutline(size, layoutDirection, this)
-            val c = Offset(size.width / 2f, size.height / 2f)
-            val rimBrush = Brush.sweepGradient(
-                0f to Color.White.copy(alpha = 0.25f * rim),
-                0.125f to Color.White.copy(alpha = 0.95f * rim),
-                0.25f to Color.White.copy(alpha = 0.25f * rim),
-                0.375f to Color.White.copy(alpha = 0.08f * rim),
-                0.5f to Color.White.copy(alpha = 0.3f * rim),
-                0.625f to Color.White.copy(alpha = 1f * rim),
-                0.75f to Color.White.copy(alpha = 0.3f * rim),
-                0.875f to Color.White.copy(alpha = 0.08f * rim),
-                1f to Color.White.copy(alpha = 0.25f * rim),
-                center = c,
-            )
+            val rimBrush = rimLight(rim)
+            // The outer half of the stroke is clipped away: a hairline under 1 dp wide is left.
             val rimStroke = androidx.compose.ui.graphics.drawscope.Stroke(1.4.dp.toPx())
-            val glowWide = androidx.compose.ui.graphics.drawscope.Stroke(6.dp.toPx())
-            val glowThin = androidx.compose.ui.graphics.drawscope.Stroke(3.dp.toPx())
-            val glow = Color.White.copy(alpha = 0.10f * rim)
-            val sheen = listOf(Color.White.copy(alpha = 0.18f * rim), Color.Transparent)
+            val sheen = listOf(Color.White.copy(alpha = 0.09f * rim), Color.Transparent)
             onDrawBehind {
                 drawRect(
                     Brush.radialGradient(
@@ -131,15 +143,21 @@ private fun Modifier.glassLayers(shape: Shape, tint: Color, fill: Float, rim: Fl
                         radius = size.maxDimension * 0.6f,
                     ),
                 )
-                // Inner glow: light gathering inside the rounded edge.
-                if (bevel) {
-                    drawOutline(o, glow, style = glowWide)
-                    drawOutline(o, glow, style = glowThin)
-                }
-                // The rim: brightest where the edge faces the light, again on the far edge, faint on the sides.
+                // The rim: bright along the top and bottom, where the edge faces the light, nearly gone at the sides.
                 drawOutline(o, rimBrush, style = rimStroke)
             }
         }
+
+/** Light from above along a glass edge, following the corners round: for shapes of any height. */
+internal fun androidx.compose.ui.draw.CacheDrawScope.rimLight(rim: Float): Brush {
+    val turn = (minOf(26.dp.toPx(), size.height / 2f) / size.height.coerceAtLeast(1f)).coerceIn(0.01f, 0.5f)
+    fun white(a: Float) = Color.White.copy(alpha = (a * rim).coerceIn(0f, 1f))
+    return Brush.verticalGradient(
+        0f to white(0.85f), turn * 0.45f to white(0.36f), turn to white(0.15f),
+        1f - turn to white(0.13f), 1f - turn * 0.45f to white(0.28f), 1f to white(0.62f),
+        endY = size.height,
+    )
+}
 
 private fun androidx.compose.ui.graphics.drawscope.DrawScope.outline(shape: Shape) = shape.createOutline(size, layoutDirection, this)
 
@@ -182,15 +200,20 @@ fun gooEffect(blurPx: Float, alpha: Float = 1f): RenderEffect {
  */
 @Composable
 fun BoundedCanvas(bounds: Rect, layer: androidx.compose.ui.graphics.GraphicsLayerScope.() -> Unit, draw: androidx.compose.ui.graphics.drawscope.DrawScope.() -> Unit) {
-    val density = androidx.compose.ui.platform.LocalDensity.current
     val l = kotlin.math.floor(bounds.left)
     val t = kotlin.math.floor(bounds.top)
-    val w = with(density) { (kotlin.math.ceil(bounds.right) - l).coerceAtLeast(1f).toDp() }
-    val h = with(density) { (kotlin.math.ceil(bounds.bottom) - t).coerceAtLeast(1f).toDp() }
+    val w = (kotlin.math.ceil(bounds.right) - l).coerceAtLeast(1f).toInt()
+    val h = (kotlin.math.ceil(bounds.bottom) - t).coerceAtLeast(1f).toInt()
     Canvas(
         Modifier
-            .offset { androidx.compose.ui.unit.IntOffset(l.toInt(), t.toInt()) }
-            .size(w, h)
+            // Exactly this big, even past the screen's edges: Modifier.size gave in to the screen's width, and a menu
+            // opened near the right edge lost its last few dp.
+            .layout { measurable, constraints ->
+                val placeable = measurable.measure(androidx.compose.ui.unit.Constraints.fixed(w, h))
+                layout(w.coerceIn(constraints.minWidth, constraints.maxWidth), h.coerceIn(constraints.minHeight, constraints.maxHeight)) {
+                    placeable.place(l.toInt(), t.toInt())
+                }
+            }
             .graphicsLayer(layer),
     ) {
         translate(-l, -t) { draw() }

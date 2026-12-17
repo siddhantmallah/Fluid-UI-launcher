@@ -17,23 +17,43 @@ import kotlin.math.roundToInt
 data class Place(val lat: Double, val lng: Double)
 
 /**
- * A drive from here to [dest]. [delayMinutes] is the live traffic delay — only known when a TomTom key is set
- * ([live] = true). Without one, [minutes] is a typical, traffic-free estimate from OpenStreetMap (OSRM).
+ * A drive from here to [dest]. With a TomTom key ([live] = true) [minutes] is the real time in today's traffic and
+ * [delayMinutes] how much of it is traffic. Without one nobody told us about the traffic: [fastest] to [minutes] is the
+ * range to expect at this time of day ([TypicalTraffic]), and it must be shown as an estimate. [minutes] is always the
+ * careful number, so "leave by" times don't make anyone late.
  */
-data class Trip(val dest: Place, val minutes: Int, val delayMinutes: Int?, val distanceKm: Double, val live: Boolean)
+data class Trip(
+    val dest: Place,
+    val minutes: Int,
+    val delayMinutes: Int?,
+    val distanceKm: Double,
+    val live: Boolean,
+    val fastest: Int = minutes,
+) {
+    /** "40 min" when it's live, "25–45 min" when it's an estimate. */
+    val time: String
+        get() = when {
+            live || fastest >= minutes -> span(minutes)
+            minutes < 100 -> "$fastest–$minutes min" // "45–75 min" reads faster than "45 min – 1 h 15 min"
+            else -> "${span(fastest)} – ${span(minutes)}"
+        }
+
+    private fun span(m: Int) = if (m < 60) "$m min" else "${m / 60} h" + (if (m % 60 > 0) " ${m % 60} min" else "")
+}
 
 object Travel {
     private val places = ConcurrentHashMap<String, Place>()
     private val failedPlaces = ConcurrentHashMap<String, Long>()
     private val trips = ConcurrentHashMap<String, Pair<Trip, Long>>()
 
-    /** Drive from your current (approximate) location to [address]. Cached for 10 minutes. */
+    /** Drive from your current (approximate) location to [address]. Cached for a few minutes. */
     suspend fun trip(context: Context, address: String, trafficKey: String?): Trip? = withContext(Dispatchers.IO) {
         val dest = geocode(context, address) ?: return@withContext null
-        val origin = Locator.current(context) ?: return@withContext null
+        // Half an hour can put you across town: travel times need to know where you are now.
+        val origin = Locator.current(context, maxAgeMs = 5 * 60_000L) ?: return@withContext null
         val now = System.currentTimeMillis()
         val cacheKey = String.format(Locale.US, "%.3f,%.3f>%.4f,%.4f|%b", origin.latitude, origin.longitude, dest.lat, dest.lng, !trafficKey.isNullOrBlank())
-        trips[cacheKey]?.takeIf { now - it.second < 10 * 60_000L }?.let { return@withContext it.first }
+        trips[cacheKey]?.takeIf { now - it.second < (if (it.first.live) 4 else 10) * 60_000L }?.let { return@withContext it.first }
 
         val straight = FloatArray(1).also { Location.distanceBetween(origin.latitude, origin.longitude, dest.lat, dest.lng, it) }[0] / 1000.0
         val trip = if (straight < 0.7) {
@@ -93,7 +113,7 @@ object Travel {
         }.getOrNull()
     }
 
-    /** Typical drive time without live traffic, from the public OSRM server. */
+    /** An empty-road drive time from the public OSRM server, widened to what that drive usually takes at this hour. */
     private fun osrm(origin: Location, dest: Place): Trip? {
         val url = String.format(
             Locale.US,
@@ -103,13 +123,9 @@ object Travel {
         val body = Http.get(url) ?: return null
         return runCatching {
             val route = JSONObject(body).getJSONArray("routes").getJSONObject(0)
-            Trip(
-                dest = dest,
-                minutes = (route.getDouble("duration") / 60.0).roundToInt().coerceAtLeast(1),
-                delayMinutes = null,
-                distanceKm = route.getDouble("distance") / 1000.0,
-                live = false,
-            )
+            val km = route.getDouble("distance") / 1000.0
+            val expect = TypicalTraffic.range(route.getDouble("duration") / 60.0, km, System.currentTimeMillis())
+            Trip(dest = dest, minutes = expect.last, delayMinutes = null, distanceKm = km, live = false, fastest = expect.first)
         }.getOrNull()
     }
 }

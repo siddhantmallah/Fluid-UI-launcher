@@ -329,7 +329,15 @@ fun FolderPopup(
     val iconSize = settings.iconSize.dp.dp
     val columns = 4
 
-    BoxWithConstraints(Modifier.fillMaxSize().graphicsLayer { alpha = shown }) {
+    val floating = app.kite.launcher.ui.fluid.LocalFloatingGlass.current
+    val dark = cs.surface.luminance() < 0.5f
+    BoxWithConstraints(
+        Modifier.fillMaxSize().graphicsLayer {
+            // Steps back for a menu opened on one of its apps.
+            alpha = shown * if (floating.soft) 1f - floating.menu.value.coerceIn(0f, 1f) else 1f
+            compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
+        },
+    ) {
         val screenW = with(density) { maxWidth.toPx() }
         val screenH = with(density) { maxHeight.toPx() }
         // Foldables: the panel opens on the side of the fold its icon is on (book), or in the half it's in
@@ -368,7 +376,7 @@ fun FolderPopup(
                     alpha = progress.value.coerceIn(0f, 1f)
                     compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha // no full-screen offscreen buffer
                 }
-                .background(Color.Black.copy(alpha = 0.38f))
+                .background(Color.Black.copy(alpha = floating.dim(dark, 0.38f)))
                 .clickable(noRipple, null, enabled = !draggingOut) { close() },
         )
 
@@ -411,9 +419,8 @@ fun FolderPopup(
                     }
                     clip = true
                 }
-                // Solid enough that the drawer's icons and labels behind don't show through.
-                .background(if (fluid) glass.copy(alpha = 0.97f) else glass)
-                .then(if (fluid) Modifier.liquidGlass(panelShape, fill = 0.04f, rim = 0.55f, lens = false, shadow = false) else Modifier)
+                .background(if (fluid) floating.veil(dark, glass) else glass)
+                .then(if (fluid) Modifier.liquidGlass(panelShape, fill = 0f, rim = if (dark) 0.6f else 0.9f, lens = false, shadow = false) else Modifier)
                 .clickable(noRipple, null) { },
         ) {
             Column(
@@ -431,7 +438,7 @@ fun FolderPopup(
                     horizontalArrangement = Arrangement.Center,
                     modifier = Modifier
                         .clip(CircleShape)
-                        .background(cs.onSurface.copy(alpha = 0.06f))
+                        .background(cs.onSurface.copy(alpha = if (floating.soft) 0.09f else 0.06f))
                         .padding(horizontal = 18.dp, vertical = 8.dp),
                 ) {
                     BasicTextField(
@@ -466,7 +473,8 @@ fun FolderPopup(
                             val centred = rowsCount == 1 && row.size < columns
                             if (centred) Spacer(Modifier.weight((columns - row.size) / 2f))
                             row.forEachIndexed { i, app ->
-                                Box(Modifier.weight(1f)) {
+                                // Centred, so long names don't push their icons out of the column.
+                                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
                                     AppTile(
                                         app = app,
                                         iconSize = iconSize,
@@ -496,17 +504,19 @@ fun FolderPopup(
                     }
                 }
                 if (onAddApps != null) {
+                    // On glass the colour behind is anyone's guess, so the words stay black or white.
+                    val ink = if (floating.soft) cs.onSurface else cs.primary
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
                             .padding(top = 10.dp)
                             .clip(CircleShape)
-                            .background(cs.primary.copy(alpha = 0.12f))
+                            .background(ink.copy(alpha = if (floating.soft) 0.09f else 0.12f))
                             .clickable(onClick = onAddApps)
                             .padding(horizontal = 18.dp, vertical = 10.dp),
                     ) {
-                        Icon(Icons.Rounded.Add, contentDescription = null, tint = cs.primary, modifier = Modifier.size(18.dp))
-                        Text("Add apps", style = MaterialTheme.typography.labelLarge, color = cs.primary, modifier = Modifier.padding(start = 6.dp))
+                        Icon(Icons.Rounded.Add, contentDescription = null, tint = ink, modifier = Modifier.size(18.dp))
+                        Text("Add apps", style = MaterialTheme.typography.labelLarge, color = ink, modifier = Modifier.padding(start = 6.dp))
                     }
                 }
                 footer?.invoke()
@@ -515,8 +525,8 @@ fun FolderPopup(
     }
 }
 
-private val FolderOpenSpring = spring<Float>(dampingRatio = 0.86f, stiffness = 420f)
-private val FolderCloseSpring = spring<Float>(dampingRatio = 1f, stiffness = 650f)
+private val FolderOpenSpring = spring<Float>(dampingRatio = 0.9f, stiffness = 700f)
+private val FolderCloseSpring = spring<Float>(dampingRatio = 1f, stiffness = 900f)
 
 /** The visible part of an opening folder: a [w]×[h] rounded box centred in the panel. */
 private class RevealShape(private val w: Float, private val h: Float, private val r: Float) : androidx.compose.ui.graphics.Shape {

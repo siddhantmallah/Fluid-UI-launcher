@@ -158,11 +158,16 @@ fun FluidSensorEffect(enabled: Boolean, onShake: () -> Unit, paused: Boolean = f
         }
         // Game rate stays: the smoothing above is tuned per sample at that rate, and the UI rate (~16 Hz) would
         // make the wallpaper drift visibly steppier and could miss the short peaks of a shake.
-        gravity?.let { sm.registerListener(listener, it, SensorManager.SENSOR_DELAY_GAME, sensorHandler) }
-        motion?.let { sm.registerListener(listener, it, SensorManager.SENSOR_DELAY_GAME, sensorHandler) }
-        light?.let { sm.registerListener(listener, it, SensorManager.SENSOR_DELAY_NORMAL, sensorHandler) }
+        // Registered from the sensor thread: each call is a round trip to the system (1-4 ms each, three sensors), and
+        // this runs as the drawer passes halfway, so on the main thread it dropped a frame in the middle of the swipe.
+        // The handler runs them in order, so a quick open-and-close can't leave a listener behind.
+        sensorHandler.post {
+            gravity?.let { sm.registerListener(listener, it, SensorManager.SENSOR_DELAY_GAME, sensorHandler) }
+            motion?.let { sm.registerListener(listener, it, SensorManager.SENSOR_DELAY_GAME, sensorHandler) }
+            light?.let { sm.registerListener(listener, it, SensorManager.SENSOR_DELAY_NORMAL, sensorHandler) }
+        }
         onPauseOrDispose {
-            sm.unregisterListener(listener)
+            sensorHandler.post { sm.unregisterListener(listener) }
             relay.stop()
             FluidSensors.tilt = Offset.Zero
         }

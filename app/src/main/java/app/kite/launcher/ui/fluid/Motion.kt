@@ -53,6 +53,29 @@ fun rememberGlide(target: Offset, snap: Boolean): Animatable<Offset, AnimationVe
 
 fun Offset.round() = IntOffset(x.toInt(), y.toInt())
 
+/** Where the wallpaper is: drawn [drawW] x [drawH], moved to ([x], [y]), then zoomed around ([pivotX], half its height). */
+internal class WallpaperPlace(val drawW: Float, val drawH: Float, val x: Float, val y: Float, val pivotX: Float, val zoom: Float)
+
+/** Shared by the wallpaper and the glass over it, so what the glass shows always lines up with what's around it. */
+internal fun wallpaperPlace(screenW: Float, screenH: Float, imageW: Int, imageH: Int, pan: Float, zoom: Float, tilt: Offset): WallpaperPlace {
+    // Cover the screen with 30% spare width for the pan.
+    val scale = max(screenW * 1.3f / imageW, screenH / imageH)
+    val drawW = imageW * scale
+    val drawH = imageH * scale
+    val slid = (drawW - screenW) * pan.coerceIn(0f, 1f)
+    return WallpaperPlace(
+        drawW, drawH,
+        x = -slid - tilt.x * screenW * 0.025f,
+        y = (screenH - drawH) / 2f - tilt.y * screenH * 0.02f,
+        pivotX = slid + screenW / 2f,
+        // A little extra zoom gives the tilt room to move without showing an edge.
+        zoom = zoom * (if (tilt != Offset.Zero) 1.05f else 1f),
+    )
+}
+
+/** True while the home screen sits at its normal place and size: no drawer, search or unfurl moving it. */
+val LocalHomeAtRest = staticCompositionLocalOf<() -> Boolean> { { true } }
+
 /**
  * The wallpaper, drawn by Kite. [pan] is 0 (first page) … 1 (last page); [zoom] ≥ 1 pushes it closer;
  * [blur] 0…1 fades in a pre-softened copy. All three are read at draw time, so swiping and dragging never
@@ -65,23 +88,16 @@ fun KiteWallpaper(image: app.kite.launcher.data.WallpaperStore.Image, pan: () ->
         val screenW = constraints.maxWidth.toFloat()
         val screenH = constraints.maxHeight.toFloat()
         val sharp = image.sharp
-        // Cover the screen with 30% spare width for the pan.
-        val scale = max(screenW * 1.3f / sharp.width, screenH / sharp.height)
-        val drawW = sharp.width * scale
-        val drawH = sharp.height * scale
-        val spare = drawW - screenW
-        val wDp = with(density) { drawW.toDp() }
-        val hDp = with(density) { drawH.toDp() }
+        val rest = wallpaperPlace(screenW, screenH, sharp.width, sharp.height, 0f, 1f, Offset.Zero)
+        val wDp = with(density) { rest.drawW.toDp() }
+        val hDp = with(density) { rest.drawH.toDp() }
         val transform: androidx.compose.ui.graphics.GraphicsLayerScope.() -> Unit = {
-            val p = pan().coerceIn(0f, 1f)
-            val tl = tilt()
-            // A little extra zoom gives the tilt room to move without showing an edge.
-            val z = zoom() * (if (tl != Offset.Zero) 1.05f else 1f)
-            translationX = -spare * p - tl.x * screenW * 0.025f
-            translationY = (screenH - drawH) / 2f - tl.y * screenH * 0.02f
-            transformOrigin = TransformOrigin(((spare * p) + screenW / 2f) / drawW, 0.5f)
-            scaleX = z
-            scaleY = z
+            val at = wallpaperPlace(screenW, screenH, sharp.width, sharp.height, pan(), zoom(), tilt())
+            translationX = at.x
+            translationY = at.y
+            transformOrigin = TransformOrigin(at.pivotX / at.drawW, 0.5f)
+            scaleX = at.zoom
+            scaleY = at.zoom
         }
         Box(Modifier.wrapContentSize(Alignment.TopStart, unbounded = true).requiredSize(wDp, hDp).graphicsLayer(transform)) {
             Canvas(Modifier.fillMaxSize()) {

@@ -96,6 +96,7 @@ fun LinuxTerminal(
     focusRequest: Boolean,
     onFocusHandled: () -> Unit,
     active: Boolean,
+    onDesktop: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val p = LocalLinux.current
@@ -142,6 +143,7 @@ fun LinuxTerminal(
                 .clip(shape)
                 .background(p.surface)
                 .border(1.dp, p.border.copy(alpha = 0.7f), shape)
+            DesktopStyle.Glass -> Modifier.glass(shape, strong = true)
             DesktopStyle.Ubuntu -> Modifier
                 .clip(shape)
                 .background(Color(0xFF2C0A22).copy(alpha = 0.97f)) // the classic aubergine terminal
@@ -156,7 +158,7 @@ fun LinuxTerminal(
                 .border(1.dp, if (focused) p.accent.copy(alpha = 0.7f) else p.border, shape)
         }
         Column(Modifier.fillMaxSize().then(window)) {
-            TitleBar(state, focused)
+            TitleBar(state, focused, onDesktop)
             LazyColumn(
                 Modifier.weight(1f).fillMaxWidth().then(tapToType),
                 state = listState,
@@ -184,7 +186,7 @@ private fun WinButton(glyph: String, bg: Color, fg: Color, square: Boolean = fal
 }
 
 @Composable
-private fun TitleBar(state: TerminalState, focused: Boolean) {
+private fun TitleBar(state: TerminalState, focused: Boolean, onDesktop: () -> Unit) {
     val p = LocalLinux.current
     val style = LocalDesktopStyle.current
     val title = "${Shell.USER}@${Shell.HOST}: ${state.displayCwd}"
@@ -192,6 +194,7 @@ private fun TitleBar(state: TerminalState, focused: Boolean) {
         val bar = when (style) {
             DesktopStyle.Elementary -> p.surfaceHi
             DesktopStyle.Ubuntu -> Color(0xFF303030)
+            DesktopStyle.Glass -> p.fg.copy(alpha = 0.05f)
             else -> p.surfaceHi.copy(alpha = 0.9f)
         }
         val titleColor = if (style == DesktopStyle.Ubuntu) Color(0xFFF2F2F2) else p.fg
@@ -202,6 +205,7 @@ private fun TitleBar(state: TerminalState, focused: Boolean) {
                     Box(Modifier.align(Alignment.CenterStart)) { WinButton("×", p.dim.copy(alpha = if (focused) 0.9f else 0.5f), p.surfaceHi) }
                     Box(Modifier.align(Alignment.CenterEnd)) { WinButton("+", p.dim.copy(alpha = if (focused) 0.6f else 0.35f), p.surfaceHi) }
                 }
+                DesktopStyle.Glass -> Box(Modifier.align(Alignment.CenterStart)) { WindowLights(onDesktop) }
                 // GNOME/Yaru: buttons on the right, orange close.
                 DesktopStyle.Ubuntu -> Row(Modifier.align(Alignment.CenterEnd), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     WinButton("–", Color.White.copy(alpha = 0.1f), Color(0xFFDDDDDD))

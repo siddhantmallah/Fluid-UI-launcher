@@ -11,7 +11,9 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
@@ -34,6 +36,8 @@ fun rememberCameraDrop(): CameraDrop {
     }
 }
 
+private const val DROP_SHRINK = 2f
+
 private fun smooth(edge0: Float, edge1: Float, x: Float): Float {
     val t = ((x - edge0) / (edge1 - edge0)).coerceIn(0f, 1f)
     return t * t * (3 - 2 * t)
@@ -50,14 +54,33 @@ fun LiquidDrop(progress: () -> Float, color: Color, drop: CameraDrop, modifier: 
     val blur = with(density) { 16.dp.toPx() }
     val over = with(density) { 80.dp.toPx() }
     val corner = with(density) { 44.dp.toPx() }
+    val goo = remember(blur, color.alpha) { gooEffect(blur / DROP_SHRINK, color.alpha) }
+    // The goo blurs every pixel of its layer, and this one ends up covering the screen: it's drawn at half size and
+    // scaled back up, a quarter of the pixels for an edge that's blurred and re-sharpened anyway.
     Canvas(
         modifier
             .fillMaxSize()
-            .graphicsLayer { renderEffect = gooEffect(blur, color.alpha) },
+            .layout { measurable, constraints ->
+                val placeable = measurable.measure(
+                    androidx.compose.ui.unit.Constraints.fixed(
+                        kotlin.math.ceil(constraints.maxWidth / DROP_SHRINK).toInt(),
+                        kotlin.math.ceil(constraints.maxHeight / DROP_SHRINK).toInt(),
+                    ),
+                )
+                layout(constraints.maxWidth, constraints.maxHeight) {
+                    placeable.placeWithLayer(0, 0) {
+                        transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0f)
+                        scaleX = DROP_SHRINK
+                        scaleY = DROP_SHRINK
+                    }
+                }
+            }
+            .graphicsLayer { renderEffect = goo },
     ) {
+        scale(1f / DROP_SHRINK, pivot = Offset.Zero) {
         val p = progress().coerceIn(0f, 1f)
-        val w = size.width
-        val h = size.height
+        val w = size.width * DROP_SHRINK
+        val h = size.height * DROP_SHRINK
         val solid = color.copy(alpha = 1f)
         val r = drop.radius
         val c = drop.center
@@ -73,5 +96,6 @@ fun LiquidDrop(progress: () -> Float, color: Color, drop: CameraDrop, modifier: 
             size = Size(width, (bottom - top).coerceAtLeast(1f)),
             cornerRadius = CornerRadius(lerp(width / 2, corner, smooth(0.2f, 0.7f, p))),
         )
+        }
     }
 }

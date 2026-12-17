@@ -1,5 +1,11 @@
 package app.kite.launcher.widgets
 
+import android.widget.RemoteViews
+import android.widget.ProgressBar
+import android.graphics.Bitmap
+import android.graphics.drawable.Animatable
+import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.Drawable
 import android.appwidget.AppWidgetHost
 import android.appwidget.AppWidgetHostView
 import android.appwidget.AppWidgetManager
@@ -29,6 +35,10 @@ import androidx.core.content.ContextCompat
 import app.kite.launcher.system.AppLock
 import kotlin.math.ceil
 import kotlin.math.hypot
+import kotlin.math.roundToInt
+
+/** How long a widget's endless spinners play before they rest (see KiteWidgetHostView.calmSpinners). */
+private const val ANIMATE_MS = 10_000L
 
 /**
  * Widget view that lets the launcher take over on long-press (to move / resize it),
@@ -50,6 +60,11 @@ class KiteWidgetHostView(context: Context) : AppWidgetHostView(context) {
     }
 
     var listener: Listener? = null
+
+    /** In a stack: vertical swipes the widget has no use for flip the stack. */
+    var stacked = false
+    private var lastDy = 0f
+    private var downInStrip = false
 
     private val slop = ViewConfiguration.get(context).scaledTouchSlop
     private var downX = 0f
@@ -147,6 +162,102 @@ class KiteWidgetHostView(context: Context) : AppWidgetHostView(context) {
         return null
     }
 
+    /**
+     * Android puts 8 dp of empty space around every widget by default, on top of the gap the home grid already
+     * leaves, so widgets looked smaller than the spot they took. The grid's own gap is enough.
+     */
+    override fun setAppWidget(appWidgetId: Int, info: AppWidgetProviderInfo?) {
+        super.setAppWidget(appWidgetId, info)
+        setPadding(0, 0, 0, 0)
+    }
+
+    /** Where this widget really draws something, px inside it (null when that can't be told, or it draws nothing). */
+    fun drawnBounds(): android.graphics.Rect? = runCatching {
+        if (width <= 0 || height <= 0 || covered) return null
+        // Through a Picture, since widgets may hold hardware bitmaps that a plain canvas refuses to draw.
+        val picture = android.graphics.Picture()
+        super.dispatchDraw(picture.beginRecording(width, height))
+        picture.endRecording()
+        val scale = 4
+        val w = (width / scale).coerceAtLeast(1)
+        val h = (height / scale).coerceAtLeast(1)
+        val bitmap = Bitmap.createBitmap(picture, w, h, Bitmap.Config.HARDWARE).copy(Bitmap.Config.ARGB_8888, false)
+        val px = IntArray(w * h)
+        bitmap.getPixels(px, 0, w, 0, 0, w, h)
+        var l = w
+        var t = h
+        var r = -1
+        var b = -1
+        for (y in 0 until h) for (x in 0 until w) if (px[y * w + x] ushr 24 > 40) {
+            if (x < l) l = x
+            if (x > r) r = x
+            if (y < t) t = y
+            if (y > b) b = y
+        }
+        if (r < 0) null else android.graphics.Rect(l * scale, t * scale, (r + 1) * scale, (b + 1) * scale)
+    }.getOrNull()
+
+    /**
+     * A widget can hold a spinner that never ends (Duolingo's pulsing "!" badge is one), and that alone redrew the
+     * screen 120 times a second for as long as the home screen was showing. Spinners play for a while whenever the
+     * widget appears or updates, then rest as a still picture.
+     *
+     * Neither stop() nor setVisible(false) ends an endless animated vector: it runs on the render thread for as long
+     * as its view is drawn. So the view itself is hidden, with a picture of it in the parent's overlay instead.
+     */
+    private class Resting(val bar: ProgressBar, val parent: ViewGroup, val still: Drawable)
+
+    private val resting = ArrayList<Resting>()
+    private val calm = Runnable { calmSpinners(this) }
+
+    private fun calmSpinners(group: ViewGroup) {
+        for (i in 0 until group.childCount) {
+            val view = group.getChildAt(i)
+            when {
+                view.visibility != VISIBLE -> Unit
+                view is ProgressBar -> if (view.isIndeterminate && view.indeterminateDrawable is Animatable) rest(view, group)
+                view is ViewGroup -> calmSpinners(view)
+            }
+        }
+    }
+
+    private fun rest(bar: ProgressBar, parent: ViewGroup) {
+        if (bar.width <= 0 || bar.height <= 0) return
+        val picture = Bitmap.createBitmap(bar.width, bar.height, Bitmap.Config.ARGB_8888)
+        bar.draw(Canvas(picture))
+        val still = BitmapDrawable(resources, picture).apply { setBounds(bar.left, bar.top, bar.right, bar.bottom) }
+        parent.overlay.add(still)
+        bar.visibility = INVISIBLE
+        resting += Resting(bar, parent, still)
+    }
+
+    /** Puts the real spinners back (they start again by themselves) and lets them play for a while. */
+    private fun playSpinners() {
+        resting.forEach {
+            it.parent.overlay.remove(it.still)
+            it.bar.visibility = VISIBLE
+        }
+        resting.clear()
+        removeCallbacks(calm)
+        if (isShown) postDelayed(calm, ANIMATE_MS)
+    }
+
+    override fun onVisibilityAggregated(isVisible: Boolean) {
+        super.onVisibilityAggregated(isVisible)
+        if (isVisible) playSpinners() else removeCallbacks(calm)
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        playSpinners()
+    }
+
+    override fun updateAppWidget(remoteViews: RemoteViews?) {
+        // Before the update, so it finds the widget's views as their app left them.
+        playSpinners()
+        super.updateAppWidget(remoteViews)
+    }
+
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         AppLock.addListener(lockListener)
@@ -205,6 +316,25 @@ class KiteWidgetHostView(context: Context) : AppWidgetHostView(context) {
         return super.performAccessibilityAction(action, arguments)
     }
 
+    /**
+     * A list inside a widget claims every vertical swipe, even when it's already at its end, so a stack used to get
+     * stuck on it. In a stack the claim only counts while the list can really move that way, and never for a swipe
+     * down the stack's dots at the right edge: those always flip.
+     */
+    override fun requestDisallowInterceptTouchEvent(disallowIntercept: Boolean) {
+        if (disallowIntercept && stacked && !longPressed && (downInStrip || !canMove(this, lastDy))) return
+        super.requestDisallowInterceptTouchEvent(disallowIntercept)
+    }
+
+    /** Whether anything under the finger can still scroll the way it's moving ([dy] px so far). */
+    private fun canMove(view: View, dy: Float): Boolean {
+        val at = IntArray(2)
+        view.getLocationOnScreen(at)
+        if (downX < at[0] || downX > at[0] + view.width || downY < at[1] || downY > at[1] + view.height) return false
+        if (view !== this && view.isShown && view.canScrollVertically(if (dy > 0) -1 else 1)) return true
+        return view is ViewGroup && (0 until view.childCount).any { canMove(view.getChildAt(it), dy) }
+    }
+
     private val longPress = Runnable {
         longPressed = true
         performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
@@ -259,10 +389,13 @@ class KiteWidgetHostView(context: Context) : AppWidgetHostView(context) {
                 dragging = false
                 downX = ev.rawX
                 downY = ev.rawY
+                lastDy = 0f
+                downInStrip = ev.x > width - 32f * density
                 removeCallbacks(longPress)
                 postDelayed(longPress, ViewConfiguration.getLongPressTimeout().toLong())
             }
             MotionEvent.ACTION_MOVE -> {
+                lastDy = ev.rawY - downY
                 val moved = hypot(ev.rawX - downX, ev.rawY - downY) > slop
                 if (!longPressed) {
                     if (moved) removeCallbacks(longPress)
@@ -350,7 +483,23 @@ class Widgets(private val context: Context) {
 
     fun info(id: Int): AppWidgetProviderInfo? = runCatching { manager.getAppWidgetInfo(id) }.getOrNull()
 
-    fun allocate(): Int = host.allocateAppWidgetId()
+    /** Widget ids the saved home screens already use (see [allocate]). */
+    private var claimed: Set<Int> = emptySet()
+
+    /**
+     * A new widget id. Android can lose a widget and later hand out its number again while the home screen still
+     * remembers the old one; two places would then share one widget, and one of them showed nothing. Those are skipped.
+     */
+    fun allocate(): Int {
+        val skipped = ArrayList<Int>()
+        var id = host.allocateAppWidgetId()
+        while (id in claimed && skipped.size < 100) {
+            skipped += id
+            id = host.allocateAppWidgetId()
+        }
+        skipped.forEach { runCatching { host.deleteAppWidgetId(it) } }
+        return id
+    }
 
     /** Reuses one view per widget so it keeps its state when the home screen recomposes. */
     fun view(context: Context, id: Int): KiteWidgetHostView? {
@@ -368,11 +517,13 @@ class Widgets(private val context: Context) {
 
     fun delete(id: Int) {
         views.remove(id)
+        claimed = claimed - id
         runCatching { host.deleteAppWidgetId(id) }
     }
 
     /** Frees widget ids no longer on the home screen (e.g. after a crash mid-setup). */
     fun cleanup(valid: Set<Int>) {
+        claimed = valid
         runCatching { host.appWidgetIds.filter { it !in valid }.forEach(::delete) }
     }
 
@@ -386,6 +537,23 @@ class Widgets(private val context: Context) {
     fun hasWidgets(packageName: String, user: android.os.UserHandle): Boolean = runCatching {
         manager.getInstalledProvidersForPackage(packageName, user).any { it.widgetCategory and AppWidgetProviderInfo.WIDGET_CATEGORY_HOME_SCREEN != 0 }
     }.getOrDefault(false)
+
+    /**
+     * The smallest part of a widget's w × h cells that still holds everything it draws, as (dx, dy, w, h) in cells;
+     * null when it already fills its spot. Some widgets (Duolingo) keep one fixed shape and leave the rest empty.
+     */
+    fun tightSpot(id: Int, w: Int, h: Int, cellWidthPx: Float, cellHeightPx: Float): IntArray? {
+        val view = views[id] ?: return null
+        val drawn = view.drawnBounds() ?: return null
+        // A little over a whole cell is fine: the widget scales down to it.
+        fun cells(px: Int, cell: Float, max: Int) = ceil(px / cell - 0.2f).toInt().coerceIn(1, max)
+        val nw = cells(drawn.width(), cellWidthPx, w)
+        val nh = cells(drawn.height(), cellHeightPx, h)
+        if (nw == w && nh == h) return null
+        val dx = (drawn.exactCenterX() / cellWidthPx - nw / 2f).roundToInt().coerceIn(0, w - nw)
+        val dy = (drawn.exactCenterY() / cellHeightPx - nh / 2f).roundToInt().coerceIn(0, h - nh)
+        return intArrayOf(dx, dy, nw, nh)
+    }
 
     fun updateSize(id: Int, widthDp: Float, heightDp: Float) {
         val options = Bundle().apply {
@@ -415,7 +583,8 @@ class Widgets(private val context: Context) {
     }
 
     fun resizeSpec(info: AppWidgetProviderInfo?, currentW: Int, currentH: Int, cellWidthPx: Float, cellHeightPx: Float, cols: Int, rows: Int): ResizeSpec {
-        if (info == null) return ResizeSpec(currentW, currentH, currentW, currentH)
+        // Gone (its app was removed): any size will do. Holding it to its size froze every stack it was in.
+        if (info == null) return ResizeSpec(1, 1, cols, rows)
         val mode = info.resizeMode
         val minWpx = if (info.minResizeWidth > 0) info.minResizeWidth else info.minWidth
         val minHpx = if (info.minResizeHeight > 0) info.minResizeHeight else info.minHeight
@@ -427,12 +596,13 @@ class Widgets(private val context: Context) {
             if (info.maxResizeWidth > 0) maxW = ceil(info.maxResizeWidth / cellWidthPx).toInt().coerceIn(minW, cols)
             if (info.maxResizeHeight > 0) maxH = ceil(info.maxResizeHeight / cellHeightPx).toInt().coerceIn(minH, rows)
         }
-        // Even a fixed-size widget may get shorter, down to the rows its own default height needs: our rows are
-        // often taller than a standard grid's, so its "target" span leaves big empty margins (e.g. Duolingo).
-        // Width stays fixed — many widgets draw wider than the minimum they declare.
-        val fitH = if (info.minHeight > 0) ceil(info.minHeight / cellHeightPx.coerceAtLeast(1f) - 0.02f).toInt().coerceIn(1, rows) else currentH
-        if (mode and AppWidgetProviderInfo.RESIZE_HORIZONTAL == 0) { minW = currentW; maxW = currentW }
-        if (mode and AppWidgetProviderInfo.RESIZE_VERTICAL == 0) { minH = minOf(currentH, fitH); maxH = currentH }
+        // A widget that says it has one fixed size can still be resized: our cells differ from a standard grid's, so
+        // its declared size often leaves empty margins (Duolingo), and one made smaller has to be able to grow back.
+        // (Its current size used to be the limit, so shrinking it was for good.) It may go a little under its
+        // declared minimum, since those widgets scale to the room they get.
+        fun loose(px: Int, cell: Float, max: Int) = ceil(px * 0.7f / cell.coerceAtLeast(1f)).toInt().coerceIn(1, max)
+        if (mode and AppWidgetProviderInfo.RESIZE_HORIZONTAL == 0) { minW = loose(minWpx, cellWidthPx, cols); maxW = cols }
+        if (mode and AppWidgetProviderInfo.RESIZE_VERTICAL == 0) { minH = loose(minHpx, cellHeightPx, rows); maxH = rows }
         return ResizeSpec(minW.coerceAtMost(currentW), minH.coerceAtMost(currentH), maxW.coerceAtLeast(currentW), maxH.coerceAtLeast(currentH))
     }
 

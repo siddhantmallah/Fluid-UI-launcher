@@ -30,6 +30,7 @@ enum class DesktopStyle(
     val lightPalette: String? = null,
     val darkPalette: String? = null,
 ) {
+    Glass("glass", "Glass", "frosted widgets, a swelling dock, control centre", "glass", "glass", "glass-dark"),
     Fluid("fluid", "Fluid (original)", "floating panel, bottom dock, otter teal", "otter"),
     Elementary("elementary", "elementary style", "slim top panel, centred floating dock", "elementary", "elementary", "elementary-dark"),
     Ubuntu("ubuntu", "Ubuntu style", "Activities bar, dock on the left, orange accent", "yaru"),
@@ -38,6 +39,7 @@ enum class DesktopStyle(
     /** Window / card corner radius. */
     val corner: Dp
         get() = when (this) {
+            Glass -> 24.dp
             Fluid -> 18.dp
             Elementary -> 12.dp
             Ubuntu -> 12.dp
@@ -45,17 +47,18 @@ enum class DesktopStyle(
         }
 
     /** Sans-serif chrome for the GNOME-family desktops, monospace for the hacker-ish ones. */
-    val sansChrome: Boolean get() = this == Elementary || this == Ubuntu
+    val sansChrome: Boolean get() = this == Glass || this == Elementary || this == Ubuntu
 
     /** Label for the app overview. */
     val overviewTitle: String
         get() = when (this) {
             Fluid, Ubuntu -> "Activities"
+            Glass -> "Apps"
             Elementary, Kali -> "Applications"
         }
 
     companion object {
-        fun byId(id: String?): DesktopStyle = entries.firstOrNull { it.id == id } ?: Fluid
+        fun byId(id: String?): DesktopStyle = entries.firstOrNull { it.id == id } ?: Glass
 
         /** Ids plus a few aliases (`theme pantheon`, `theme gnome`, `theme xfce`). */
         fun find(name: String): DesktopStyle? {
@@ -63,6 +66,7 @@ enum class DesktopStyle(
             entries.firstOrNull { it.id == n }?.let { return it }
             return when (n) {
                 "pantheon", "eos", "elementaryos", "elementary-os" -> Elementary
+                "frosted", "new" -> Glass
                 "gnome", "ubuntu-style" -> Ubuntu
                 "xfce", "kali-style" -> Kali
                 "original", "otter-desktop" -> Fluid
@@ -82,11 +86,28 @@ object LinuxPrefs {
 
     private fun prefs(context: Context) = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
 
-    fun style(context: Context): DesktopStyle = DesktopStyle.byId(prefs(context).getString(KEY_STYLE, null))
+    private const val KEY_GLASS = "glass_default"
+
+    /** Glass is the default look. The old default ("fluid") moves to it once; a style picked since then is kept. */
+    fun style(context: Context): DesktopStyle {
+        val p = prefs(context)
+        if (!p.contains(KEY_GLASS)) {
+            p.edit().putBoolean(KEY_GLASS, true).apply {
+                if (p.getString(KEY_STYLE, "fluid") == "fluid") remove(KEY_STYLE).remove(KEY_PALETTE)
+            }.apply()
+        }
+        return DesktopStyle.byId(p.getString(KEY_STYLE, null))
+    }
+
+    /** The colours a style starts with; Glass follows the phone's dark theme. */
+    fun defaultPalette(context: Context, style: DesktopStyle): String {
+        val night = context.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK == android.content.res.Configuration.UI_MODE_NIGHT_YES
+        return if (style == DesktopStyle.Glass && night) style.darkPalette ?: style.defaultPalette else style.defaultPalette
+    }
 
     /** Saved palette, or the style's default when none was picked yet. */
     fun palette(context: Context, style: DesktopStyle): String =
-        prefs(context).getString(KEY_PALETTE, null)?.takeIf { id -> LinuxPalettes.all.any { it.id == id } } ?: style.defaultPalette
+        prefs(context).getString(KEY_PALETTE, null)?.takeIf { id -> LinuxPalettes.all.any { it.id == id } } ?: defaultPalette(context, style)
 
     fun save(context: Context, style: DesktopStyle, paletteId: String) {
         prefs(context).edit().putString(KEY_STYLE, style.id).putString(KEY_PALETTE, paletteId).apply()

@@ -262,6 +262,10 @@
         <receiver
             android:name=".ai.Commands$SilenceEndReceiver"
             android:exported="false" />
+        <!-- Ends Quiet mode's focus timer at its time. -->
+        <receiver
+            android:name=".system.Focus$EndReceiver"
+            android:exported="false" />
         <!-- Shares the photo taken for Google Lens with Google's app (read-only, one file). -->
         <provider
             android:name="androidx.core.content.FileProvider"

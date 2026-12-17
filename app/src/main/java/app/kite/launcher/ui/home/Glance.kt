@@ -20,8 +20,19 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.PhoneMissed
 import androidx.compose.material.icons.outlined.AcUnit
+import androidx.compose.material.icons.outlined.Air
+import androidx.compose.material.icons.outlined.Celebration
+import androidx.compose.material.icons.outlined.Downloading
+import androidx.compose.material.icons.outlined.Navigation
+import androidx.compose.material.icons.outlined.SdStorage
+import androidx.compose.material.icons.outlined.SelfImprovement
+import androidx.compose.material.icons.outlined.Timer
+import androidx.compose.material.icons.outlined.Traffic
+import androidx.compose.material.icons.outlined.WbTwilight
 import androidx.compose.material.icons.outlined.Alarm
 import androidx.compose.material.icons.outlined.BatteryAlert
 import androidx.compose.material.icons.outlined.BatteryChargingFull
@@ -49,6 +60,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -83,13 +95,17 @@ import app.kite.launcher.data.homeDest
 import app.kite.launcher.data.workDest
 import app.kite.launcher.glance.Agenda
 import app.kite.launcher.glance.AgendaEvent
+import app.kite.launcher.glance.DayAhead
 import app.kite.launcher.glance.Travel
 import app.kite.launcher.glance.Trip
 import app.kite.launcher.glance.Weather
 import app.kite.launcher.glance.WeatherRepository
 import app.kite.launcher.glance.weatherLabel
 import app.kite.launcher.kite
+import app.kite.launcher.system.Focus
+import app.kite.launcher.system.LiveItem
 import app.kite.launcher.system.SystemActions
+import app.kite.launcher.system.aqiLabel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -97,12 +113,13 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 data class BatteryState(val level: Int, val charging: Boolean)
 
 private data class GlanceChip(val icon: ImageVector, val text: String, val onClick: (() -> Unit)? = null)
 
-private enum class Headline { Event, Music, Commute, Date }
+private enum class Headline { Route, Event, Music, Commute, Date }
 
 /**
  * Context-aware "At a Glance", modelled on Pixel's: the first line shows whatever matters most right now —
@@ -138,6 +155,16 @@ fun GlanceWidget(settings: Settings, color: Color, shadow: Shadow?, modifier: Mo
         value = commute?.let { Travel.trip(context, it.second, settings.trafficKey) }?.takeIf { it.minutes > 0 }
     }
     val music = media?.takeIf { settings.nowPlaying }
+    val liveItems by kite.live.items.collectAsStateWithLifecycle()
+    val happening = if (settings.glanceLive) liveItems else emptyList()
+    val route = happening.firstOrNull { it.kind == LiveItem.Kind.Navigation }
+    val focus by Focus.session.collectAsStateWithLifecycle()
+    LaunchedEffect(now / 60_000) { Focus.refresh(context) }
+    val ahead by produceState<DayAhead?>(null, settings.calendarEvents, now / (15 * 60_000L)) {
+        value = if (settings.calendarEvents) withContext(Dispatchers.IO) { Agenda.ahead(context, now) } else null
+    }
+    val outdoors by app.kite.launcher.ui.home.today.rememberOutdoors(settings.weather && settings.glanceOutdoors, now)
+    val storageFull by produceState(0, now / 3_600_000L) { value = withContext(Dispatchers.IO) { storagePercent() } }
     val update by app.kite.launcher.update.PlayUpdates.state.collectAsStateWithLifecycle()
     val updateFlow = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.StartIntentSenderForResult(),
@@ -153,6 +180,7 @@ fun GlanceWidget(settings: Settings, color: Color, shadow: Shadow?, modifier: Mo
     val live = rememberLiveTime()
 
     val headline = when {
+        route != null -> Headline.Route
         soon != null -> Headline.Event
         music?.playing == true -> Headline.Music
         commuteTrip != null -> Headline.Commute
@@ -160,7 +188,24 @@ fun GlanceWidget(settings: Settings, color: Color, shadow: Shadow?, modifier: Mo
     }
 
     // Second-line extras, most important first.
+    val hour = Calendar.getInstance().apply { timeInMillis = now }.get(Calendar.HOUR_OF_DAY)
     val chips = buildList {
+        route?.text?.let { add(GlanceChip(Icons.Outlined.Navigation, it) { route.open(context) }) }
+        for (item in happening) when (item.kind) {
+            LiveItem.Kind.Navigation -> Unit
+            LiveItem.Kind.Timer -> item.clock?.let { end ->
+                val left = ((end - now + 59_999L) / 60_000L).coerceAtLeast(0)
+                if (left > 0) add(GlanceChip(Icons.Outlined.Timer, "${item.title} · $left min left") { item.open(context) })
+            }
+            LiveItem.Kind.Stopwatch -> item.clock?.let { start ->
+                add(GlanceChip(Icons.Outlined.Timer, "${item.title} · ${((now - start) / 60_000L).coerceAtLeast(0)} min") { item.open(context) })
+            }
+            LiveItem.Kind.MissedCall -> add(GlanceChip(Icons.AutoMirrored.Outlined.PhoneMissed, item.title) { item.open(context) })
+            LiveItem.Kind.Progress -> add(GlanceChip(Icons.Outlined.Downloading, "${item.title.take(28)} · ${((item.progress ?: 0f) * 100).roundToInt()}%") { item.open(context) })
+        }
+        focus?.let { f ->
+            add(GlanceChip(Icons.Outlined.SelfImprovement, "Focus · ${((f.end - now + 59_999L) / 60_000L).coerceIn(1, f.minutes.toLong().coerceAtLeast(1))} min left"))
+        }
         if (soon != null && soon.joinUrl != null && soon.begin - now <= 10 * 60_000L) {
             // Meeting about to start (or running) with a video link: one tap joins it.
             add(GlanceChip(Icons.Outlined.Videocam, if (soon.begin <= now) "Join now" else "Join") { soon.join(context) })
@@ -186,10 +231,17 @@ fun GlanceWidget(settings: Settings, color: Color, shadow: Shadow?, modifier: Mo
             app.kite.launcher.update.PlayUpdates.State.None -> Unit
         }
         if (headline == Headline.Commute) {
-            commuteTrip?.delayMinutes?.let { delay ->
-                add(GlanceChip(Icons.Outlined.DirectionsCar, if (delay >= 2) "+$delay min traffic" else "Light traffic") { Travel.openDirections(context, commuteTrip!!.dest) })
+            val trip = commuteTrip!!
+            val delay = trip.delayMinutes
+            val note = when {
+                // No live traffic: say so, and where to find the real time.
+                !trip.live -> "Estimate · live time in Maps"
+                delay != null && delay >= 2 -> "+$delay min traffic"
+                else -> "Light traffic"
             }
+            add(GlanceChip(Icons.Outlined.Traffic, note) { Travel.openDirections(context, trip.dest) })
         }
+        ahead?.allDay?.let { e -> add(GlanceChip(Icons.Outlined.Celebration, e.title) { e.open(context) }) }
         // Headphones just went in and nothing is playing: offer to pick up the music.
         if (headphones && music?.playing != true) {
             add(
@@ -214,7 +266,6 @@ fun GlanceWidget(settings: Settings, color: Color, shadow: Shadow?, modifier: Mo
         val alarm = nextAlarm
         if (alarm != null && alarm - now in 0..12 * 3_600_000L) {
             // Late evening: how much sleep you'd get if you went to bed now.
-            val hour = Calendar.getInstance().apply { timeInMillis = now }.get(Calendar.HOUR_OF_DAY)
             val sleep = if (hour >= 21 || hour < 3) {
                 val mins = (alarm - now) / 60_000L
                 " · ${mins / 60}h ${mins % 60}m sleep"
@@ -223,7 +274,26 @@ fun GlanceWidget(settings: Settings, color: Color, shadow: Shadow?, modifier: Mo
             }
             add(GlanceChip(Icons.Outlined.Alarm, timeFormat.format(Date(alarm)) + sleep) { SystemActions.openClock(context) })
         }
-        if (doNotDisturb) add(GlanceChip(Icons.Outlined.DoNotDisturbOn, "Do Not Disturb"))
+        if (settings.glanceOutdoors) {
+            outdoors?.let { o ->
+                val uv = o.uvNow
+                if (uv != null && uv >= 8) add(GlanceChip(Icons.Outlined.WbSunny, "UV ${uv.roundToInt()} · cover up") { openWeather(context, settings) })
+                val air = o.aqi
+                if (air != null && air > 150) add(GlanceChip(Icons.Outlined.Air, "Air quality $air · ${aqiLabel(air)}") { SystemActions.webSearch(context, "air quality", settings.webEngine) })
+            }
+            w?.sunset?.let { s -> if (s - now in 0..45 * 60_000L) add(GlanceChip(Icons.Outlined.WbTwilight, "Sunset ${timeFormat.format(Date(s))}") { openWeather(context, settings) }) }
+        }
+        // The evening looks ahead: tomorrow's first event and what to wear.
+        if (hour >= 18) {
+            ahead?.tomorrow?.let { e -> add(GlanceChip(Icons.Outlined.Event, "Tomorrow ${timeFormat.format(Date(e.begin))} · ${e.title}") { e.open(context) }) }
+            if (settings.glanceOutdoors && hour >= 20) w?.tomorrow?.let { (low, high, code) ->
+                add(GlanceChip(weatherIcon(w.copy(code = code, isDay = true)), "Tomorrow $high° / $low°") { openWeather(context, settings) })
+            }
+        }
+        if (storageFull >= 95) {
+            add(GlanceChip(Icons.Outlined.SdStorage, "Storage $storageFull% full") { SystemActions.start(context, Intent(android.provider.Settings.ACTION_INTERNAL_STORAGE_SETTINGS)) })
+        }
+        if (doNotDisturb && focus == null) add(GlanceChip(Icons.Outlined.DoNotDisturbOn, "Do Not Disturb"))
         val b = battery
         if (b != null && (b.charging || b.level <= 20)) {
             when {
@@ -233,7 +303,7 @@ fun GlanceWidget(settings: Settings, color: Color, shadow: Shadow?, modifier: Mo
                 else -> add(GlanceChip(Icons.Outlined.BatteryAlert, "${b.level}% · Battery saver") { SystemActions.openBatterySaver(context) })
             }
         }
-    }.take(if (headline == Headline.Music) 2 else 3)
+    }.take(if (headline == Headline.Music) 2 else 8)
 
     val fluid = LocalFluid.current
     // Bold type straight on the wallpaper (no boxes) — the chips below carry the glass.
@@ -243,12 +313,23 @@ fun GlanceWidget(settings: Settings, color: Color, shadow: Shadow?, modifier: Mo
     val narrow = maxWidth < 230.dp
     val headSize = if (narrow || maxHeight < 64.dp) 22f else 27f
     val headlineStyle = TextStyle(fontSize = headSize.sp, lineHeight = (headSize + 5f).sp, fontWeight = FontWeight.Medium, letterSpacing = (-0.3).sp, color = color, shadow = shadow)
+    // Long headlines ("45–75 min to home") shrink a little before anything is cut off.
+    val fitHeadline = TextAutoSize.StepBased(minFontSize = 17.sp, maxFontSize = headSize.sp, stepSize = 0.5.sp)
     val detailStyle = TextStyle(fontSize = 14.sp, lineHeight = 18.sp, fontWeight = FontWeight.Medium, color = color, shadow = shadow)
+    val chipHeight = if (fluid) 34.dp else 24.dp
+    val chipRows = ((maxHeight - (headSize + 5f).dp - 8.dp) / chipHeight).toInt().coerceIn(1, 3)
     val secondLine = maxHeight >= (headSize + 5f).dp + (if (fluid) 38.dp else 26.dp)
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (fluid) 8.dp else 0.dp)) {
           Row(verticalAlignment = Alignment.CenterVertically, modifier = pill) {
             when (headline) {
+                Headline.Route -> {
+                    Icon(Icons.Outlined.Navigation, contentDescription = null, tint = color, modifier = Modifier.size(24.dp))
+                    Text(
+                        route!!.title, style = headlineStyle, autoSize = fitHeadline, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(start = 8.dp).tap { route.open(context) },
+                    )
+                }
                 Headline.Event -> {
                     // The ring fills as the meeting gets closer.
                     val untilStart = (soon!!.begin - now).coerceAtLeast(0)
@@ -256,6 +337,7 @@ fun GlanceWidget(settings: Settings, color: Color, shadow: Shadow?, modifier: Mo
                     Text(
                         soon.title,
                         style = headlineStyle,
+                        autoSize = fitHeadline,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(start = 10.dp).tap { soon.open(context) },
@@ -275,8 +357,9 @@ fun GlanceWidget(settings: Settings, color: Color, shadow: Shadow?, modifier: Mo
                     val trip = commuteTrip!!
                     Icon(Icons.Outlined.DirectionsCar, contentDescription = null, tint = color, modifier = Modifier.size(24.dp))
                     Text(
-                        "${trip.minutes} min to ${commute!!.first}",
+                        "${trip.time} to ${commute!!.first}",
                         style = headlineStyle,
+                        autoSize = fitHeadline,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(start = 8.dp).tap { Travel.openDirections(context, trip.dest) },
@@ -304,6 +387,7 @@ fun GlanceWidget(settings: Settings, color: Color, shadow: Shadow?, modifier: Mo
             FitRow(
                 spacing = 12.dp,
                 squeezeFirst = !musicRow,
+                rows = if (musicRow) 1 else chipRows,
                 modifier = if (musicRow) Modifier.weight(1f, fill = false) else Modifier,
             ) {
                 chips.forEachIndexed { index, chip ->
@@ -343,8 +427,8 @@ private fun MediaButton(icon: ImageVector, label: String, color: Color, onClick:
 private fun tripText(trip: Trip): String {
     val delay = trip.delayMinutes
     return when {
-        delay != null && delay >= 2 -> "${trip.minutes} min (+$delay traffic)"
-        else -> "${trip.minutes} min drive"
+        delay != null && delay >= 2 -> "${trip.time} (+$delay traffic)"
+        else -> "${trip.time} drive"
     }
 }
 
@@ -365,6 +449,11 @@ private fun commuteFor(s: Settings, now: Long): Pair<String, String>? {
 private fun appLabel(context: Context, pkg: String): String = runCatching {
     context.packageManager.getApplicationLabel(context.packageManager.getApplicationInfo(pkg, 0)).toString()
 }.getOrDefault("")
+
+private fun storagePercent(): Int = runCatching {
+    val fs = android.os.StatFs(android.os.Environment.getDataDirectory().path)
+    (100 - fs.availableBytes * 100 / fs.totalBytes.coerceAtLeast(1)).toInt()
+}.getOrDefault(0)
 
 private fun openWeather(context: Context, settings: Settings) {
     SystemActions.webSearch(context, "weather", settings.webEngine)
@@ -496,7 +585,7 @@ private fun workEndsAt(s: Settings, now: Long): Long {
 }
 
 @Composable
-private fun rememberNextAlarm(): State<Long?> {
+internal fun rememberNextAlarm(): State<Long?> {
     val context = LocalContext.current
     val state = remember { mutableStateOf<Long?>(null) }
     rememberReceiver(listOf(AlarmManager.ACTION_NEXT_ALARM_CLOCK_CHANGED)) {

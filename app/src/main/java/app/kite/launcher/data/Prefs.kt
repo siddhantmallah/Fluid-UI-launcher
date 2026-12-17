@@ -39,6 +39,11 @@ enum class SearchBarStyle(val label: String) { Glass("Glass"), Solid("Solid"), O
 /** Home clock looks; the names are stored, so don't rename them. */
 enum class ClockStyle(val label: String) { Modern("Modern"), Classic("Classic"), Bold("Bold"), Mono("Mono"), Minimal("Minimal") }
 
+/** Clocks for Quiet mode; the names are stored, so don't rename them. */
+enum class QuietClockStyle(val label: String) {
+    Simple("Simple"), Modern("Modern"), Classic("Classic"), Bold("Bold"), Mono("Mono"), Stacked("Stacked"), Words("In words"), Analogue("Analogue"),
+}
+
 enum class IconSize(val label: String, val dp: Int) { Small("Small", 44), Medium("Medium", 52), Large("Large", 60) }
 
 enum class DotStyle(val label: String) { Off("Off"), Dots("Dots"), Numbers("Numbers") }
@@ -126,6 +131,11 @@ data class Settings(
     /** Three-line digest of unread notifications in the Today card (locked, hidden and secret ones left out). */
     val todayDigest: Boolean = true,
     val clockStyle: ClockStyle = ClockStyle.Modern,
+    val quietClock: QuietClockStyle = QuietClockStyle.Simple,
+    /** At a Glance: routes, timers, deliveries and missed calls from notifications. */
+    val glanceLive: Boolean = true,
+    /** At a Glance: strong sun, bad air, sunset and tomorrow's weather. */
+    val glanceOutdoors: Boolean = true,
     /** First-run setup finished (true by default so the wizard never flashes up while settings load). */
     val setupDone: Boolean = true,
 )
@@ -221,6 +231,9 @@ object Keys {
     val contrastIcons = booleanPreferencesKey("contrast_icons")
     val todayDigest = booleanPreferencesKey("today_digest")
     val clockStyle = stringPreferencesKey("clock_style")
+    val quietClock = stringPreferencesKey("quiet_clock")
+    val glanceLive = booleanPreferencesKey("glance_live")
+    val glanceOutdoors = booleanPreferencesKey("glance_outdoors")
     val mindful = stringSetPreferencesKey("mindful")
     val mindfulOpens = stringPreferencesKey("mindful_opens")
     val contextName = stringPreferencesKey("context_name")
@@ -249,6 +262,7 @@ object Keys {
             themeAllIcons, motionSensors, dockSuggestions, weather, calendarEvents, nowPlaying, travelTimes, dotStyle,
             autoAddApps, drawerSuggestions, allowRotation, fluidDesign, autoGroups, aiEnabled, swipeDown, doubleTapLock,
             searchContacts, showSuggestions, webEngine, linuxMode, chargingGlow, contrastIcons, todayDigest, clockStyle,
+            quietClock, glanceLive, glanceOutdoors,
         )
     }
 }
@@ -321,6 +335,9 @@ class Prefs(context: Context) {
             contrastIcons = p[Keys.contrastIcons] ?: true,
             todayDigest = p[Keys.todayDigest] ?: true,
             clockStyle = p[Keys.clockStyle].toEnum(ClockStyle.Modern),
+            quietClock = p[Keys.quietClock].toEnum(QuietClockStyle.Simple),
+            glanceLive = p[Keys.glanceLive] ?: true,
+            glanceOutdoors = p[Keys.glanceOutdoors] ?: true,
             setupDone = p[app.kite.launcher.ui.setup.SetupKeys.setupDone] ?: !freshInstall,
         )
     }.distinctUntilChanged()

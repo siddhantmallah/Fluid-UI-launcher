@@ -1,7 +1,6 @@
 package app.kite.launcher.system
 
 import android.annotation.SuppressLint
-import android.app.ActivityOptions
 import android.app.Notification
 import android.app.PendingIntent
 import android.content.Context
@@ -35,20 +34,9 @@ data class AppNotification(
 ) {
     val isMessage: Boolean get() = conversation || category == Notification.CATEGORY_MESSAGE
 
-    @SuppressLint("NewApi")
     fun open(context: Context) {
         val pending = contentIntent ?: return
-        runCatching {
-            if (Build.VERSION.SDK_INT >= 34) {
-                @Suppress("DEPRECATION")
-                val options = ActivityOptions.makeBasic()
-                    .setPendingIntentBackgroundActivityStartMode(ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED)
-                    .toBundle()
-                pending.send(context, 0, null, null, null, null, options)
-            } else {
-                pending.send()
-            }
-        }
+        sendPending(context, pending)
     }
 }
 
@@ -103,6 +91,7 @@ class KiteNotificationListener : NotificationListenerService() {
     override fun onListenerDisconnected() {
         if (instance === this) instance = null
         applicationContext.kite.notifications.reset()
+        applicationContext.kite.live.reset()
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?, rankingMap: RankingMap?) = refresh()
@@ -113,6 +102,7 @@ class KiteNotificationListener : NotificationListenerService() {
 
     private fun refresh(initial: Boolean = false) {
         val active = runCatching { activeNotifications }.getOrNull() ?: return
+        applicationContext.kite.live.update(active, packageName)
         val ranking = runCatching { currentRanking }.getOrNull()
         val scratch = Ranking()
         val list = active.mapNotNull { sbn ->

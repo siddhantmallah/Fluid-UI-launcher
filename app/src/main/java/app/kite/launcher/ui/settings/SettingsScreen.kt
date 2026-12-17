@@ -74,12 +74,15 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Brush
 import androidx.compose.material.icons.outlined.BlurOn
 import androidx.compose.material.icons.automirrored.outlined.AddToHomeScreen
+import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.ScreenRotation
 import app.kite.launcher.data.DotStyle
 import androidx.compose.material.icons.outlined.MusicNote
+import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material.icons.outlined.Traffic
+import androidx.compose.material.icons.outlined.WbTwilight
 import androidx.compose.material.icons.outlined.Work
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material.icons.outlined.Event
@@ -284,7 +287,7 @@ fun SettingsScreen(settings: Settings, onBack: () -> Unit) {
                 androidx.compose.material3.TextButton(onClick = {
                     showReset = false
                     scope.launch {
-                        prefs.resetSettings(listOf(app.kite.launcher.ui.mascot.anime.BuddyKeys.drawerBuddyOff))
+                        prefs.resetSettings(listOf(app.kite.launcher.ui.mascot.anime.BuddyKeys.drawerBuddyOff, app.kite.launcher.ui.mascot.anime.BuddyKeys.feedback))
                         app.kite.launcher.ui.mascot.anime.BuddySettings.load(context)
                     }
                 }) { Text("Reset") }
@@ -689,14 +692,28 @@ fun SettingsScreen(settings: Settings, onBack: () -> Unit) {
                     label = { it.label },
                 ) { app.kite.launcher.ui.mascot.anime.BuddySettings.setBuddy(context, it) }
             }
+            if (app.kite.launcher.ui.mascot.anime.BuddySettings.drawerBuddy) item {
+                ChoiceRow(
+                    "When you pull or spin them",
+                    Icons.AutoMirrored.Outlined.VolumeUp,
+                    app.kite.launcher.ui.mascot.anime.BuddyFeedback.entries,
+                    app.kite.launcher.ui.mascot.anime.BuddySettings.feedback,
+                    label = { it.label },
+                ) { app.kite.launcher.ui.mascot.anime.BuddySettings.setFeedback(context, it) }
+            }
             item {
                 SwitchRow("Categories in app drawer", "Sort apps into Social, Games, Money and more instead of A–Z", Icons.Outlined.Category, settings.drawerCategories) {
                     put(Keys.drawerCategories, it)
                 }
             }
             item {
-                SwitchRow("Quiet mode", "A calm home: big clock, a few app names, grey icons, no badges", Icons.Outlined.SelfImprovement, settings.quietMode) {
+                SwitchRow("Quiet mode", "A calm home: what's next, a to-do list, a focus timer and your apps as words. Grey icons, no badges", Icons.Outlined.SelfImprovement, settings.quietMode) {
                     put(Keys.quietMode, it)
+                }
+            }
+            item {
+                ChoiceRow("Quiet mode clock", Icons.Outlined.Schedule, app.kite.launcher.data.QuietClockStyle.entries, settings.quietClock, { it.label }) {
+                    put(Keys.quietClock, it.name)
                 }
             }
             item {
@@ -829,8 +846,26 @@ fun SettingsScreen(settings: Settings, onBack: () -> Unit) {
             }
             item {
                 SwitchRow(
+                    "Live updates",
+                    if (settings.glanceLive && !mediaOn) "Needs notification access — tap to allow"
+                    else "Directions, timers, deliveries, downloads and missed calls. Locked apps are left out.",
+                    Icons.Outlined.Timer,
+                    settings.glanceLive && mediaOn,
+                ) { checked ->
+                    put(Keys.glanceLive, checked)
+                    if (checked && !mediaOn) kite.media.openAccessSettings(context)
+                }
+            }
+            if (settings.weather && locationOn) item {
+                SwitchRow("Sun, air and tomorrow", "Strong sun, bad air, sunset and tomorrow's weather, when they matter", Icons.Outlined.WbTwilight, settings.glanceOutdoors) {
+                    put(Keys.glanceOutdoors, it)
+                }
+            }
+            item {
+                SwitchRow(
                     "Travel times",
-                    "Drive time to your next event and your commute (uses approximate location)",
+                    if (settings.trafficKey.isBlank()) "Estimated drive time to your next event and your commute (uses approximate location)"
+                    else "Drive time to your next event and your commute (uses approximate location)",
                     Icons.Outlined.DirectionsCar,
                     settings.travelTimes && locationOn,
                 ) { checked ->
@@ -864,7 +899,7 @@ fun SettingsScreen(settings: Settings, onBack: () -> Unit) {
                 item {
                     ClickRow(
                         "Live traffic",
-                        if (settings.trafficKey.isBlank()) "Off — drive times without live traffic. Add a free TomTom key for real-time delays."
+                        if (settings.trafficKey.isBlank()) "Off, so drive times are an estimated range for the time of day. Add a free TomTom key for the real time."
                         else "On (TomTom)",
                         Icons.Outlined.Traffic,
                     ) { editing = Triple("TomTom API key", settings.trafficKey, Keys.trafficKey) }
@@ -1361,7 +1396,8 @@ private fun <T> ChoiceRow(
                 Text(label(selected), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
-        SingleChoiceSegmentedButtonRow(
+        // One joined bar while every word fits in its share of it; otherwise chips that wrap, so nothing is cut off.
+        if (options.size <= 4 && options.maxOf { label(it).length } <= 22 / options.size) SingleChoiceSegmentedButtonRow(
             Modifier
                 .fillMaxWidth()
                 .padding(start = 56.dp, top = 10.dp),
@@ -1372,6 +1408,13 @@ private fun <T> ChoiceRow(
                     onClick = { onSelect(option) },
                     shape = SegmentedButtonDefaults.itemShape(index, options.size),
                 ) { Text(label(option), maxLines = 1) }
+            }
+        } else androidx.compose.foundation.layout.FlowRow(
+            Modifier.fillMaxWidth().padding(start = 56.dp, top = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            options.forEach { option ->
+                androidx.compose.material3.FilterChip(selected = option == selected, onClick = { onSelect(option) }, label = { Text(label(option), maxLines = 1) })
             }
         }
     }

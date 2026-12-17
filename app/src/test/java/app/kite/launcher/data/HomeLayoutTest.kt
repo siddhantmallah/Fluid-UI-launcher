@@ -12,6 +12,24 @@ class HomeLayoutTest {
             items.none { b -> b.id != a.id && b.page == a.page && b.overlaps(a.x, a.y, a.w, a.h) }
     }
 
+    @Test fun aHiddenIconNeverBlocksADropAndIsNeverLost() {
+        val l = HomeLayout().add(ItemType.App, "locked", 0, 2, 1, 1).add(ItemType.App, "budget", 5, 2, 1, 1)
+        val hidden = setOf(l.items.first { it.ref == "locked" }.id)
+        val id = l.items.first { it.ref == "budget" }.id
+        val out = l.editVisible(hidden, 6, 6) { v ->
+            assertTrue(v.fits(0, 2, 1, 1, 6, 6))
+            v.update(id) { it.copy(x = 0, y = 2) }
+        }
+        assertEquals(0 to 2, out.items.first { it.ref == "budget" }.let { it.x to it.y })
+        assertEquals(setOf("locked", "budget"), out.items.map { it.ref }.toSet())
+        assertTrue(out.noOverlaps(6, 6))
+        // Not in the way: it stays put, and a new item never takes its id.
+        val added = l.editVisible(hidden, 6, 6) { it.add(ItemType.App, "new", 3, 3, 1, 1) }
+        assertEquals(0 to 2, added.items.first { it.ref == "locked" }.let { it.x to it.y })
+        assertEquals(3, added.items.map { it.id }.toSet().size)
+        assertSame(l, l.editVisible(hidden, 6, 6) { it })
+    }
+
     @Test fun reflowLeavesAFittingGridAlone() {
         val l = HomeLayout(dock = listOf("a", "b")).add(ItemType.App, "x", 3, 4, 1, 1).add(ItemType.Clock, "", 0, 0, 4, 2)
         assertSame(l, l.reflow(4, 5))

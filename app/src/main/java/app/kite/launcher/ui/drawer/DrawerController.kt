@@ -33,12 +33,12 @@ class DrawerController(private val scope: CoroutineScope) {
         progress = (progress - dy / heightPx.coerceAtLeast(1f)).coerceIn(0f, 1f)
     }
 
-    /** [velocityY] in px/s, positive = downwards. */
-    fun settle(velocityY: Float) {
+    /** [velocityY] in px/s, positive = downwards. Without a fling, it opens when it's at least [openFrom] of the way up. */
+    fun settle(velocityY: Float, openFrom: Float = 0.5f) {
         val target = when {
             velocityY < -flingThreshold -> 1f
             velocityY > flingThreshold -> 0f
-            progress > 0.5f -> 1f
+            progress > openFrom -> 1f
             else -> 0f
         }
         animateTo(target, -velocityY / heightPx.coerceAtLeast(1f))
@@ -52,7 +52,8 @@ class DrawerController(private val scope: CoroutineScope) {
                 initialValue = progress,
                 targetValue = target,
                 initialVelocity = velocity,
-                animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 500f),
+                // The default threshold (0.01) ends the spring 1% early: on a tall phone that's a 30 px jump as it lands.
+                animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 620f, visibilityThreshold = 0.0008f),
             ) { value, _ -> progress = value.coerceIn(0f, 1f) }
         }
     }

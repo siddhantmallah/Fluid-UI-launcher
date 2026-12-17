@@ -206,11 +206,18 @@ fun buildTodayStats(context: Context, input: TodayInputs): List<TodayStat> {
             }
             val delay = trip.delayMinutes ?: 0
             out += TodayStat(
-                id, label, if (trip.minutes < 60) "${trip.minutes}" else formatDuration(trip.minutes * 60_000L),
+                id, label,
+                when {
+                    // Without live traffic it's a range, not one exact-looking number.
+                    !trip.live && trip.minutes < 100 -> "${trip.fastest}–${trip.minutes}"
+                    trip.minutes < 60 -> "${trip.minutes}"
+                    else -> formatDuration(trip.minutes * 60_000L)
+                },
                 StatGlyph.Symbol(Icons.Outlined.DirectionsCar),
-                unit = if (trip.minutes < 60) " min" else "",
+                unit = if (trip.minutes < 60 || (!trip.live && trip.minutes < 100)) " min" else "",
                 priority = if (relevant) 86 else 52,
-                note = if (delay >= 2) "+$delay traffic" else if (trip.live) "Live traffic" else "Usual",
+                note = if (delay >= 2) "+$delay traffic" else if (trip.live) "Live traffic" else "Estimate",
+                roll = trip.live,
                 accent = delay >= 10,
                 onClick = { Travel.openDirections(context, trip.dest) },
             )

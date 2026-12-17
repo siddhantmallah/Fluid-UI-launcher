@@ -26,6 +26,7 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Done
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.FitScreen
 import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material.icons.outlined.RemoveCircleOutline
 import androidx.compose.material.icons.outlined.ViewAgenda
@@ -175,6 +176,7 @@ fun Workspace(
     val window = androidx.compose.ui.platform.LocalWindowInfo.current.containerSize
     var origin by remember { mutableStateOf(Offset.Zero) }
     var restLeft by remember { mutableFloatStateOf(0f) }
+    val homeAtRest = app.kite.launcher.ui.fluid.LocalHomeAtRest.current
     val homePages = (items.maxOfOrNull { it.item.page } ?: 0) + 1
     val lightText = textColor.luminance() > 0.5f
     BoxWithConstraints(
@@ -182,10 +184,12 @@ fun Workspace(
             .fillMaxSize()
             .onGloballyPositioned {
                 geometry.workspace = it.boundsInRoot()
-                if (origin != it.boundsInRoot().topLeft) origin = it.boundsInRoot().topLeft
                 // Where the grid sits when the home isn't zoomed (drawer/search scale it): the fold split uses this.
                 val b = it.boundsInRoot()
                 if (abs(b.width - it.size.width) < 1f && restLeft != b.left) restLeft = b.left
+                // Read while composing the grid, so only its resting place is kept: following the home screen as it
+                // slides under the drawer or springs back in recomposed every icon on every frame.
+                if (homeAtRest() && origin != b.topLeft) origin = b.topLeft
             },
     ) {
         // Unfolded foldable held like a book: two pages side by side, one each side of the fold, so nothing
@@ -256,6 +260,12 @@ fun Workspace(
                 }
                 .fillMaxSize(),
             beyondViewportPageCount = 1,
+            // Lands quicker than the default, and a third of a page is enough to turn it.
+            flingBehavior = androidx.compose.foundation.pager.PagerDefaults.flingBehavior(
+                state = pager,
+                snapAnimationSpec = spring(dampingRatio = 1f, stiffness = 750f, visibilityThreshold = 1f),
+                snapPositionalThreshold = 0.33f,
+            ),
             userScrollEnabled = !drag.active && resizingId == null,
             pageSize = if (split != null) androidx.compose.foundation.pager.PageSize.Fixed(pageW) else androidx.compose.foundation.pager.PageSize.Fill,
             pageSpacing = split?.let { with(density) { it.gap.toDp() } } ?: with(density) { (edgeL + edgeR).roundToInt().toDp() },
@@ -326,12 +336,15 @@ fun Workspace(
                             // Outer items start later; at rest (unfurl = 1) every item is exactly 1 — never oversized.
                             val lag = fromCenter * 0.45f
                             val unfold = ((unfurl() - lag) / (1f - lag)).coerceAtLeast(0f)
-                            val sc = (1f - 0.05f * abs(off).coerceAtMost(1f)) * (0.8f + 0.2f * unfold)
+                            // (Page swipes only move things: scaling them re-rasterised every label on every frame.)
+                            val sc = 0.8f + 0.2f * unfold
                             scaleX = sc
                             scaleY = sc
                             // Items also drift in from the edges towards their cells as they unfold.
                             translationY = (1f - unfold.coerceAtMost(1f)) * (item.y + item.h / 2f - rows / 2f) * cellHpx * 0.12f
                             alpha = if (hidden) 0f else (0.15f + 0.85f * unfold).coerceAtMost(1f)
+                            // Fade each draw: one offscreen buffer per icon, per frame, adds up on a full page.
+                            compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
                         },
                     contentAlignment = Alignment.Center,
                 ) {
@@ -399,6 +412,24 @@ fun Workspace(
                 val item = placed.item.clampTo(cols, rows)
                 val spec = remember(item, cellWpx, cellHpx, cols, rows) { resizeSpecFor(item, context.kite.widgets, cellWpx, cellHpx, cols, rows) }
                 val layout = HomeLayout(pageItems.map { it.item })
+                // "Fit": a widget with a fixed shape redraws narrower once it's shorter, so it's measured again after
+                // each step (when the widget has redrawn) until there's nothing left to trim.
+                var tight by remember(item.id) { mutableStateOf<IntArray?>(null) }
+                var fitting by remember(item.id) { mutableStateOf(false) }
+                LaunchedEffect(item, fitting, cellWpx, cellHpx) {
+                    if (item.type != ItemType.Widget) return@LaunchedEffect
+                    val known = tight
+                    tight = null
+                    val next = if (fitting && known != null) known else {
+                        kotlinx.coroutines.delay(350)
+                        context.kite.widgets.tightSpot(item.widgetId, item.w, item.h, cellWpx, cellHpx)
+                    }
+                    if (fitting && next != null) actions.resize(placed.item, item.x + next[0], item.y + next[1], next[2], next[3])
+                    else {
+                        tight = next
+                        fitting = false
+                    }
+                }
                 ResizeFrame(
                     item = item,
                     session = session,
@@ -422,6 +453,7 @@ fun Workspace(
                             actions.finishResize()
                         },
                     ) else null,
+                    onFit = tight?.let { { fitting = true } },
                     onDone = actions::finishResize,
                 )
             }
@@ -563,7 +595,10 @@ private fun WidgetCell(widgetId: Int, owner: HomeItem, width: Dp, height: Dp, co
     val widgets = context.kite.widgets
     val rootView = LocalView.current
     val view = remember(widgetId) { widgets.view(context, widgetId) }
-    LaunchedEffect(widgetId, width, height) { widgets.updateSize(widgetId, width.value, height.value) }
+    LaunchedEffect(widgetId, width, height) { 
+        // The size it's really drawn at: the cells less the 4 dp gap on each side.
+        widgets.updateSize(widgetId, (width.value - 8f).coerceAtLeast(1f), (height.value - 8f).coerceAtLeast(1f))
+    }
 
     if (view == null) {
         // The widget's app was uninstalled or disabled, or it is waiting to be re-added after a restore.
@@ -575,8 +610,9 @@ private fun WidgetCell(widgetId: Int, owner: HomeItem, width: Dp, height: Dp, co
         )
         Surface(
             shape = RoundedCornerShape(20.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.85f),
-            modifier = Modifier.fillMaxSize().padding(6.dp).itemGestures(callbacks),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.92f),
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.fillMaxSize().padding(4.dp).itemGestures(callbacks),
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Text(if (restoreLabel != null) "Tap to restore $restoreLabel" else "Widget unavailable", style = MaterialTheme.typography.bodyMedium, maxLines = 2, textAlign = TextAlign.Center, modifier = Modifier.padding(8.dp))
@@ -610,7 +646,10 @@ private fun WidgetCell(widgetId: Int, owner: HomeItem, width: Dp, height: Dp, co
             (view.parent as? ViewGroup)?.removeView(view)
             view
         },
-        update = { it.listener = listener },
+        update = {
+            it.listener = listener
+            it.stacked = owner.type == ItemType.Stack
+        },
         modifier = Modifier.fillMaxSize().padding(4.dp),
     )
 }
@@ -714,6 +753,8 @@ private fun ResizeFrame(
     onCommit: (Int, Int, Int, Int) -> Unit,
     onRemove: () -> Unit,
     stack: StackMenu?,
+    /** Trims the empty space a widget leaves around what it draws (null when there is none). */
+    onFit: (() -> Unit)?,
     onDone: () -> Unit,
 ) {
     val haptics = LocalHapticFeedback.current
@@ -921,6 +962,12 @@ private fun ResizeFrame(
                 }
             }
             if (stack != null) StackButton(stack)
+            if (onFit != null) {
+                TextButton(onClick = onFit) {
+                    Icon(Icons.Outlined.FitScreen, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Text("Fit", modifier = Modifier.padding(start = 6.dp))
+                }
+            }
             TextButton(onClick = onDone) {
                 Icon(Icons.Outlined.Done, contentDescription = null, modifier = Modifier.size(18.dp))
                 Text("Done", modifier = Modifier.padding(start = 6.dp))

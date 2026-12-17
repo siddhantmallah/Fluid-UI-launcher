@@ -27,7 +27,9 @@ object Locator {
         val lm = context.getSystemService(LocationManager::class.java) ?: return null
         val now = System.currentTimeMillis()
         val last = runCatching {
-            lm.getProviders(true).mapNotNull { lm.getLastKnownLocation(it) }.maxByOrNull { it.time }
+            val known = lm.getProviders(true).mapNotNull { lm.getLastKnownLocation(it) }
+            // The newest fix, or a sharper one from about the same moment.
+            known.maxOfOrNull { it.time }?.let { newest -> known.filter { newest - it.time < 120_000L }.minByOrNull { if (it.hasAccuracy()) it.accuracy else Float.MAX_VALUE } }
         }.getOrNull()
         if (last != null && now - last.time < maxAgeMs) return last
         if (Build.VERSION.SDK_INT >= 30) {
